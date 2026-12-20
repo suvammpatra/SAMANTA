@@ -1,0 +1,403 @@
+# SAMANTA architecture
+
+This document explains how SAMANTA works, why it works that way, and where
+its limits are. Every claim about behaviour here is backed by a test in
+`tests/` or by an experiment whose output is reproduced below.
+
+## Package layout
+
+```
+samanta/
+  __init__.py              public API: record, Recorder, replay, compare, load_tape, Tape
+  __main__.py              python -m samanta
+  cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare)
+  config.py                samanta.toml / [tool.samanta] loading and validation
+  reporting.py             plain-text reports
+  core/
+    instrumentation.py     import hook, attribute wrapping, caller-frame classification, wrapper trampoline
+    recorder.py            Recorder: call records, tape construction
+    outcome.py             executing a call; warning capture and faithful re-display
+    serializer.py          safe JSON encoding/decoding of Python values; secret redaction
+    effects.py             side-effect observation and the replay guard (PEP 578 audit hooks)
+    replay.py              replay engine: policy, target resolution, object lineage
+    isolation.py           replay in a child process (--isolate, --timeout)
+    comparator.py          outcome diffing; tape-vs-tape comparison
+    runner.py              run `python script.py` / `-m mod` / console scripts in-process
+  analyzers/
+    dependency.py          declared-dependency detection (pyproject, extras, groups, requirements)
+  storage/
+    tape.py                tape file format, atomic save, lookup
+    metadata.py            environment and package-version metadata
+  integrations/
+    pytest_plugin.py       --samanta-record and per-test context labels
+```
+
+Deviations from the originally suggested layout, and why:
+
+* `analyzers/api_surface.py` and `analyzers/dependency_floor.py` do not exist
+  yet. FLOOR and SURFACE are not implemented, and empty modules would suggest
+  they are.
+* `core/outcome.py` and `core/runner.py` were added: call execution (shared by
+  record and replay) and in-process command execution are separate concerns.
+* `core/effects.py` and `core/isolation.py` were added in the hardening phase:
+  side-effect policy and process isolation are independent of the replay
+  algorithm and are tested separately.
+* `reporting.py` keeps all text formatting out of the engine modules.
+* No SQLite: tapes are single JSON files and nothing needs an index yet.
+
+## Recording pipeline
+
+```
+samanta record -- CMD
+   │
+   ├─ config.load_config()           packages, project roots, limits
+   ├─ Recorder.start()
+   │     └─ Instrumenter.install()
+   │          ├─ wrap already-imported modules of the configured packages
+   │          └─ insert meta-path finder: wrap each matching module after it executes
+   ├─ runner.run(CMD)                same interpreter: runpy / console-script entry point
+   │     └─ user code calls lib.f(...)
+   │           └─ wrapper (trampoline frame)
+   │                ├─ caller is first-party?  no → call original, done
+   │                ├─ Recorder.before()   encode args (before the call), replayability,
+   │                │                      push an EffectMonitor
+   │                ├─ WarningCapture       call original from this frame
+   │                └─ Recorder.after()    encode outcome, warnings, effects, receiver state;
+   │                                       remember which call produced the returned object
+   └─ Recorder.stop()                restore attributes, build Tape, save JSON atomically
+```
+
+### Instrumentation technique, and the experiment behind it
+
+The candidates were sys.setprofile, `sys.monitoring` (PEP 669) and attribute
+wrapping. AST rewriting was rejected up front: it only sees code SAMANTA
+compiles, it cannot see calls into C extensions, and it would mean rewriting
+either the user's code or the library's.
+
+`docs/experiments/instrumentation_probe.py` builds a throwaway package and
+observes each technique. Output on CPython 3.13.9:
+
+```
+== sys.setprofile ==
+   ('call', 'returns_none', None)
+   ('return', 'returns_none', None)
+   ('call', 'raises', None)
+   ('return', 'raises', None)
+   ('c_call', 'hexlify', '<args not provided>')
+   ('c_return', 'hexlify', '<args not provided>')
+   ('call', 'public', None)
+   ('call', 'helper', None)
+   ('return', 'helper', 2)
+   ('return', 'public', 3)
+  -> 'return' arg is None both for `return None` and for a raised exception:
+     the profiler cannot tell a None result from an exception.
+  -> C calls are visible but their arguments are not.
+  -> internal helper() call is reported too; filtering needs caller analysis.
+== sys.monitoring (PEP 669, Python 3.12+) ==
+   ('CALL', 'hexlify', 'arg0=', b'ab')
+  -> CALL events expose only the first argument; full argument lists of
+     C calls are not available. Requires Python 3.12+ (SAMANTA targets 3.11+).
+== attribute wrapping with caller-frame filtering ==
+   ('public', (1,), 'returned', 3)
+   ('returns_none', (), 'returned', None)
+   ('raises', (), 'raised', 'ValueError')
+   ('hexlify', (b'ab', b'-'), 'returned', b'61-62')
+  -> full args, return values and exceptions are captured, C functions included.
+  -> internal helper() call filtered out by caller-frame check.
+  -> the reference bound BEFORE wrapping (early_binding(5)) is NOT recorded.
+```
+
+Decision: **attribute wrapping with caller-frame filtering**. It is the only
+technique that captures complete arguments, return values and exceptions,
+including for C functions, on Python 3.11. Its known blind spot (references
+bound before wrapping) is covered by a test
+(`test_names_bound_before_recording_are_not_observed`) and by starting the
+recorder before the user's program in `samanta record`.
+
+### What is wrapped
+
+`Instrumenter.instrument_module` runs on each module of a configured package
+(e.g. `requests`, `requests.api`, ...):
+
+* public module-level Python functions and C builtins whose `__module__`
+  belongs to the package. Re-exports of other packages' or the stdlib's
+  objects are left alone;
+* public classes defined in the package: public methods, `__init__`,
+  `__call__`, static methods and class methods. Each is replaced *on the
+  class*, so calls through instances are seen.
+
+One function object always gets one wrapper, so `requests.get` and
+`requests.api.get` share it. Wrappers are cached process-wide and are
+*dispatching*: they look up the currently active recorder at call time
+instead of holding a reference to the recorder that created them. A wrapper
+that escaped one recording (`f = lib.f` kept by user code) therefore records
+into the next recording, and does nothing outside recordings.
+
+Instrumentation must never break the program being recorded. Attribute
+checks use `type()` rather than `isinstance()` (objects can lie about
+`__class__`), each attribute is wrapped inside its own error guard, and a
+class whose metaclass refuses `setattr` is reported as skipped instead of
+aborting the import. If `install()` fails half way, everything it did is
+rolled back. Modules executed again (`importlib.reload`) are re-instrumented. Items that cannot be wrapped (C types whose
+attributes are read-only, `lru_cache` wrappers, `NewType`, ...) are listed
+in the tape's `instrumentation.skipped`.
+
+### First-party detection
+
+A wrapper records a call only when its *immediate caller's* code file is:
+
+1. under one of the configured `project_roots` (default: the project
+   directory), and
+2. not inside the standard library, any site-packages directory, SAMANTA
+   itself, or any instrumented package's own directory.
+
+Rule 2 makes a `.venv` inside the project, or a vendored copy of the
+library, behave correctly. Pseudo-files (`<string>`, `<stdin>`) are never
+first-party. Library-internal calls (`requests.get` → `requests.request`) are
+therefore not recorded. A callback from the library into user code that calls
+the library again *is* recorded, with `parent_id` pointing at the outer call.
+
+### Uninstallation
+
+Every patch remembers the original raw class/module attribute (including
+`staticmethod`/`classmethod` objects). `stop()` restores each attribute that
+still holds SAMANTA's wrapper. If other code reassigned it meanwhile, it is
+left alone and reported in the tape's `errors`. When a module of the package
+already holds a wrapper (because it was imported during the recording and
+copied the name, e.g. `from .core import add`), that attribute is registered
+as a patch too, so `stop()` restores the original there as well. Wrappers
+that escaped into user code become transparent pass-throughs when no
+recording is active.
+
+### The wrapper trampoline and warnings
+
+Wrapper frames sit between the caller and the library. A library warning
+issued with `warnings.warn(msg, DeprecationWarning, stacklevel=2)` would be
+attributed to SAMANTA's frame instead of the user's line. That changes
+which filters apply: Python's default filters show DeprecationWarning only
+for `__main__`, so the warning would silently disappear. This was found
+while running the version-drift example: the `DeprecationWarning` was
+neither shown nor recorded.
+
+Fix: the wrapper is compiled from source under a filename containing
+`importlib` and `_bootstrap`. CPython's warnings machinery skips such frames
+when resolving `stacklevel` (that is how it hides the import system). The
+library is called directly from that frame. Verified on 3.11, 3.12, 3.13 and 3.14 (Windows) by
+`test_warning_stacklevel_points_at_caller` and
+`test_script_deprecation_warning_is_shown_like_without_samanta`. The
+wrapper's source is registered with `linecache`, so tracebacks show it
+readably and label it as SAMANTA's wrapper.
+
+Warning capture (`core/outcome.py`):
+
+* During a recorded call, `"error"` filters stay in force (a warning that
+  would raise still raises inside the library). Every other filter becomes
+  `"always"`, so all warnings are recorded, including ones the program's
+  filters hide.
+* Afterwards each warning is re-displayed under the program's real filters
+  at its original location. Entering `catch_warnings` resets CPython's
+  per-module warning registries, so `WarningDisplay` applies the
+  `default`/`module`/`once` de-duplication itself. Tests check that
+  `default` still shows once per location, `ignore` still hides, and `once`,
+  `module` and `always` behave as without SAMANTA.
+* Filters the library installs during the call are re-installed afterwards.
+* `warnings` state is process-global: a lock lets one thread capture at a
+  time. Calls in other threads during that window are recorded with
+  `"warnings": null` (not captured), never with a wrong list. Capture uses a
+  `warnings.showwarning` hook (not `catch_warnings(record=True)`) that
+  checks the emitting thread: warnings that *other* threads raise during the
+  window are not attributed to the call but re-displayed normally
+  (`test_warnings_from_other_threads_are_not_attributed`).
+
+Async calls are recorded but their warnings are not captured, because
+`catch_warnings` across `await` points would interleave with other tasks.
+
+## Serialization
+
+`core/serializer.py`. JSON only; no pickle, no `eval`; decoding never
+imports anything. References to classes, functions and enum members resolve
+only against modules already in `sys.modules`, through static lookups
+(`vars(module)`, `inspect.getattr_static`), so a module-level `__getattr__`
+or a descriptor is never triggered. Enum tags must name an `Enum` subclass.
+Each value is either:
+
+* **exact**: primitives, list, dict (non-string or `$`-prefixed keys are
+  tagged), tuple, set, frozenset, bytes, bytearray, complex, non-finite
+  floats, Decimal, datetime/date/time/timedelta, UUID, paths, enum members,
+  OrderedDict, references to importable functions/classes. These round-trip
+  (`test_roundtrip_preserves_value_and_type`);
+* **summary**: everything else. That is class name, `repr` (an exception from
+  `__repr__` is recorded as `repr_error`) and shallow state from `__dict__`
+  / `__slots__`, read without calling user methods. Summaries are not
+  reconstructable;
+* **marked**: truncated (limits on depth, items, string length), cycles,
+  and redacted sensitive values. All of these are flagged in the data.
+
+Robustness rules added after the audit: integers too large for `str()` are
+stored as hex; strings with lone surrogates survive because tapes are written
+with `ensure_ascii`; sets above `max_items` are summarised without sorting;
+datetimes keep `fold`, and non-`timezone` tzinfo objects are marked as not
+reconstructable rather than silently lost; an encoder failure on one value
+produces an `encode_error` summary instead of losing the call.
+
+### Redaction
+
+Two independent mechanisms, both on by default:
+
+* **by name**: an argument, keyword or dict key whose name, normalised to
+  snake_case, contains one of `redact_keys` as a whole word (`api_key`,
+  `X-Api-Key`, `accessToken`, `passwords`) is stored as `{"$type":
+  "redacted"}`. Whole-word matching avoids `tokenizer`; quantities such as
+  `max_tokens`, `token_count` or `min_password_length` are exempt. For a
+  two-element tuple whose first item is a sensitive name (headers as pairs),
+  the second item is redacted.
+* **by value** (`redact_values`): every recorded string (exception messages,
+  warning messages, reprs, paths, effect examples, the command line) is
+  scanned for credentials in URLs, `Bearer`/`Basic` tokens, `key=value` pairs
+  with a sensitive key, PEM private keys and well-known token formats
+  (AWS access keys, GitHub, Slack, Google API keys, JWTs, `sk-` keys), plus
+  any `redact_patterns` from the configuration.
+
+Both are heuristics. A secret passed positionally to a C function (no
+parameter names) or under an innocuous name with no recognisable format is
+not caught; such calls carry `"positional_redaction": false`.
+
+### Object lineage
+
+To replay `v.method()`, replay needs a live `v`. The recorder keeps a map
+from `id(obj)` to the call that produced it (constructor or function return),
+guarded by a weak reference (or, for objects that cannot be weakly
+referenced, a type check) so a recycled id is never confused with a dead
+object. Encoded object summaries carry `"produced_by": <call id>`. A method
+call is replayable only if its receiver, and every object argument, was
+produced by a replayable call.
+
+At replay time, the objects returned by replaying producer calls are kept,
+and each consumer call verifies, before running, that the live object's
+encoded state equals the state recorded just before the original call. This
+catches mutations made outside recorded calls (direct attribute writes,
+library-internal changes, calls that were not replayed). On mismatch the call
+is skipped with the first differing path. Method calls also record and
+compare `receiver_after`, so in-place mutation is part of the behaviour
+being checked.
+
+## Replay
+
+`core/replay.py`. For each call in the tape:
+
+1. Skip it, with a reason, if it was recorded as not replayable, is filtered
+   by `--include`/`--exclude`, has an incomplete outcome, recorded side
+   effects outside the allowed categories (default: file reads only), or
+   targets a module outside the tape's recorded packages.
+2. Resolve the target strictly: import the module (which must belong to
+   the recorded packages), then walk the qualified name with static lookups;
+   every intermediate step must be a class whose `__module__` belongs to the
+   recorded packages, and so must the final callable. `pkg:os.system` or a
+   re-exported `os.path.join` are refused. A target that no longer exists is
+   reported as **changed** ("target no longer resolves"): API removal is a
+   behavioural difference.
+3. Rebuild arguments and the receiver afresh for each execution: plain data
+   by decoding, objects from the live results of earlier replayed calls
+   (see *Object lineage*). A class-method receiver must be the owner class
+   or a subclass; a method receiver must be an instance of the owner class.
+4. Execute under an `EffectMonitor` that blocks the disallowed categories,
+   with warning capture, then encode the outcome, warnings, side effects and
+   receiver state with the tape's limits and diff them against the
+   recording. A blocked operation on a call whose recording knew its side
+   effects is a behaviour change (**changed**, path `effects`); without
+   recorded effects it is **blocked**.
+5. With `--check-determinism`, execute again (calls without object inputs
+   only). If the two replays disagree, the call is reported as
+   **nondeterministic**, not as changed.
+
+Any internal failure while replaying one call (malformed tape data, an
+encoder bug) becomes an **error** result for that call; the replay continues.
+`KeyboardInterrupt` raised during replay stops it, unless the recording
+itself ended in `KeyboardInterrupt`.
+
+### Process isolation
+
+`--isolate` runs the calls in a child interpreter (`samanta.core.isolation`).
+The parent writes a private copy of the tape, sends the child a JSON job on
+stdin, and reads one JSON line per event from the child's original stdout;
+the child points its file descriptor 1 at stderr first, so library output
+cannot corrupt the channel. `--timeout` bounds each call: on expiry the child
+is killed and the call reported as **timeout**; a child that dies mid-call
+gives **crashed** with its exit code and stderr tail. Either way a new child
+continues with the next call. Objects produced in the dead child are gone,
+so calls on them are skipped with that reason.
+
+Measured on Windows 11, Python 3.13, with 400 recorded `packaging` calls:
+in-process replay took 0.07 s, isolated replay 0.30–0.32 s. Starting a child
+and importing SAMANTA alone took 0.19 s; the rest is about 0.3 ms per call for
+the JSON round trip. Each crash or timeout adds another child start. Isolation is opt-in because of that cost and because in-process
+replay is simpler to debug. It is crash and hang protection, not a security
+boundary: the child has the parent's user, files, network and environment.
+
+### Comparison rules
+
+`core/comparator.py` diffs encoded values structurally and reports paths such
+as `return.state.items[3]`. Normalisations, and nothing else:
+
+* memory addresses inside `repr` strings, exception messages and arguments,
+  and warning messages are ignored;
+* `produced_by` links are ignored (they are tape-local call ids);
+* warnings are compared by category and message, not file/line;
+* private attributes (leading `_`) in object state are ignored unless
+  `--strict`;
+* side effects are compared by category, excluding file reads (imports,
+  caches and lazy loading read files incidentally), and only when both sides
+  recorded them.
+
+The private-state rule comes from an experiment. Replaying a tape recorded
+with `packaging` 26.4 against `packaging` 22.0 and 21.3 matched in default
+mode, but in `--strict` mode every `Version` result differed in internal
+attributes (`_key_cache`, `_version`, ...). Those internals changed between
+releases while public behaviour did not.
+
+`compare_tapes` aligns calls by `(target, receiver, args, kwargs)` with
+addresses normalised, and pairs the n-th occurrence in the baseline with the
+n-th in the candidate.
+
+### Real-library experiment
+
+The same script was recorded with `packaging` 26.4, then replayed in a
+separate virtualenv with `packaging` 21.3 (where invalid versions parsed to
+`LegacyVersion` instead of raising):
+
+```
+Package versions changed since recording:
+  packaging: packaging==26.4 -> packaging==21.3
+
+[CHANGED] #3 packaging.version:parse
+    outcome: expected {"raised":"packaging.version.InvalidVersion: Invalid version: 'not-a-version'"}, got {"returned":{"$type":"object","class":"packaging.version.LegacyVersion",...
+
+Summary: 2 matched, 1 changed, 0 nondeterministic, 0 skipped
+```
+
+`samanta compare` between a 21.3 recording and a 26.4 recording reported the
+same single change.
+
+## Command runner
+
+`samanta record` runs the command in-process so the recorder can observe it:
+`runpy.run_path` for scripts (with the script's directory on `sys.path`, as
+Python does), `runpy.run_module` for `-m`, and the `console_scripts` entry
+point for names like `pytest`. `SystemExit` codes are propagated. An
+uncaught exception prints its traceback and gives exit code 1. In both cases
+the tape is still saved. Non-Python commands are rejected before anything
+is instrumented.
+
+## Security notes
+
+* Tapes contain argument and return values. Redaction (by name and by value,
+  see *Redaction*) is heuristic and cannot recognise every secret. Review
+  tapes before sharing them.
+* Replay executes library code with recorded arguments. The side-effect
+  guard and strict target resolution reduce what a tape can make SAMANTA do,
+  but they are not a sandbox: only replay tapes you trust. See
+  [replay-safety.md](replay-safety.md).
+* Loading a tape never executes code; it is validated structurally and
+  malformed tapes are rejected with a reason. Replaying one does execute code.
+* `--tape NAME` accepts plain file names only (`[A-Za-z0-9_][A-Za-z0-9._-]*`),
+  so a name cannot point outside the tape directory.

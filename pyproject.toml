@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "samanta"
+dynamic = ["version"]
+description = "SAMANTA: Python dependency intelligence toolkit. Record and replay how your code calls third-party libraries."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "SAMANTA contributors" }]
+keywords = ["dependencies", "recording", "replay", "testing", "compatibility", "upgrades"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = ["packaging>=23.0"]
+
+[project.scripts]
+samanta = "samanta.cli:main"
+
+[project.entry-points.pytest11]
+samanta = "samanta.integrations.pytest_plugin"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[tool.hatch.version]
+path = "samanta/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["samanta", "tests", "docs", "examples", "README.md", "LICENSE", "CHANGELOG.md", "CONTRIBUTING.md"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["samanta"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 160
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["F", "E9", "B", "UP"]

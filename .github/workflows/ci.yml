@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Install
+        run: uv sync --locked --python 3.13
+      - name: Ruff
+        run: uv run ruff check .
+
+  test:
+    name: Test (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Install
+        run: uv sync --locked --python ${{ matrix.python }}
+      - name: Interpreter
+        run: uv run python -c "import platform, sys; print(sys.version); print(platform.platform())"
+      - name: Test suite
+        run: uv run python -m pytest -p no:cacheprovider -ra --junitxml=junit-${{ matrix.os }}-${{ matrix.python }}.xml
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-${{ matrix.os }}-${{ matrix.python }}
+          path: junit-${{ matrix.os }}-${{ matrix.python }}.xml
+
+  package:
+    name: Build and smoke-test the wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Install the wheel into a clean environment
+        run: |
+          uv venv --python 3.13 /tmp/wheel-env
+          uv pip install --python /tmp/wheel-env/bin/python dist/*.whl pytest
+      - name: Smoke test from outside the source tree
+        working-directory: /tmp
+        run: |
+          /tmp/wheel-env/bin/python -c "import samanta, sys; assert 'site-packages' in samanta.__file__, samanta.__file__; print(samanta.__file__)"
+          cp -r "$GITHUB_WORKSPACE/examples/basic_recording" /tmp/basic_recording
+          cd /tmp/basic_recording
+          /tmp/wheel-env/bin/samanta --version
+          /tmp/wheel-env/bin/samanta record --tape smoke -- python app.py
+          /tmp/wheel-env/bin/samanta replay smoke
+          /tmp/wheel-env/bin/samanta replay smoke --isolate --timeout 60

@@ -1,0 +1,4 @@
+[samanta]
+packages = ["packaging"]
+project_roots = ["."]
+tape_dir = ".samanta/tapes"
