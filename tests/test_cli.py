@@ -177,3 +177,28 @@ def test_version_and_help(project):
     assert result.stdout.strip() == f"samanta {__version__}"
     result = run_cli(root, site)
     assert result.returncode == 2 and "record" in result.stdout
+
+
+def test_rewriting_fakelib_never_serves_stale_bytecode(tmp_path):
+    """Regression: CI flake on Linux (test_full_workflow exited 0 instead of 1).
+
+    ``return a + b`` -> ``return b + a`` keeps the file size, and a fast runner
+    rewrites it within the same second; CPython then trusts the old .pyc. Force
+    that exact condition (same size, same mtime) and check the new code runs.
+    """
+    site = write_fakelib(tmp_path / "site")
+    core = site / "fakelib" / "core.py"
+    probe = [sys.executable, "-c", "import fakelib.core as c; print(c.add('a', 'b'))"]
+    env = {**os.environ, "PYTHONPATH": str(site)}
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+    first = subprocess.run(probe, env=env, capture_output=True, text=True, check=True)
+    assert first.stdout.strip() == "ab"
+    assert list((site / "fakelib" / "__pycache__").glob("core.*.pyc")), "the probe should have cached bytecode"
+    stat = core.stat()
+
+    write_fakelib(site, FAKELIB_CORE.replace("return a + b", "return b + a"), version="2.0.0")
+    assert core.stat().st_size == stat.st_size
+    os.utime(core, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    second = subprocess.run(probe, env=env, capture_output=True, text=True, check=True)
+    assert second.stdout.strip() == "ba"

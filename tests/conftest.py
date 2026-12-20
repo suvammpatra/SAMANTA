@@ -8,6 +8,7 @@ first-party and calls made inside fakelib are third-party internals.
 from __future__ import annotations
 
 import importlib
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -126,6 +127,11 @@ FAKELIB_DIST_INFO = "Metadata-Version: 2.1\nName: fakelib\nVersion: 1.0.0\n"
 def write_fakelib(root: Path, core_source: str = FAKELIB_CORE, version: str = "1.0.0") -> Path:
     package = root / "fakelib"
     package.mkdir(parents=True, exist_ok=True)
+    # Rewriting a module in place can keep its size and land in the same
+    # second as the first write; CPython validates .pyc files by (mtime in
+    # whole seconds, size) and would then load the old bytecode. This made
+    # the "upgrade" in test_full_workflow flaky on fast Linux runners.
+    shutil.rmtree(package / "__pycache__", ignore_errors=True)
     (package / "__init__.py").write_text(textwrap.dedent(FAKELIB_INIT), encoding="utf-8")
     (package / "core.py").write_text(textwrap.dedent(core_source), encoding="utf-8")
     (package / "shapes.py").write_text(textwrap.dedent(FAKELIB_SHAPES), encoding="utf-8")
