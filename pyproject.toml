@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "samanta"
 dynamic = ["version"]
-description = "SAMANTA: Python dependency intelligence toolkit. Record and replay how your code calls third-party libraries."
+description = "SAMANTA: Python dependency intelligence toolkit. Record, replay and compare how your code calls third-party libraries; map the APIs it uses and check its minimum versions."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "SAMANTA contributors" }]
-keywords = ["dependencies", "recording", "replay", "testing", "compatibility", "upgrades"]
+keywords = ["dependencies", "recording", "replay", "testing", "compatibility", "upgrades", "static-analysis", "minimum-versions"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Framework :: Pytest",
@@ -49,6 +49,9 @@ packages = ["samanta"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "network: downloads from PyPI; skipped unless SAMANTA_NETWORK_TESTS=1",
+]
 
 [tool.ruff]
 line-length = 160

@@ -89,3 +89,17 @@ def test_version_drift_example(copy_example):
     assert "DeprecationWarning: chunk() is deprecated" in out
     # The warning is displayed at the application's line, as plain Python would show it.
     assert "app.py:11: DeprecationWarning" in result.stderr
+
+
+def test_dependency_intelligence_example(copy_example):
+    root = copy_example("dependency_intelligence")
+    result = run(root, sys.executable, "run_demo.py")
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert "Coverage: 83.3% of references to dependencies were resolved to a named API" in out
+    assert "app.py:17  getattr(tinyhttp, name)  - getattr() with a non-constant name" in out
+    assert "tinyhttp    >=1.0     1.0             2.0             TOO_LOW  83.3%" in out
+    assert "(floor exit code: 1)" in out
+    assert "no parameter named 'timeout'" in out
+    assert "introduced in 2.0: missing in 1.1 ('post' is not defined on tinyhttp.client.Session" in out
+    assert "introduced in 1.1: signature in 1.0" in out

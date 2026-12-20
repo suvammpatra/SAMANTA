@@ -24,11 +24,13 @@ you trust. ``--isolate`` (core/isolation.py) runs replay in a child process.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import importlib
 import inspect
+import threading
 import types
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,9 +38,9 @@ from samanta.core import effects
 from samanta.core.comparator import Difference, diff_call, diff_encoded, package_changes
 from samanta.core.instrumentation import module_matches
 from samanta.core.outcome import CallResult, encode_outcome, encode_warnings, invoke
-from samanta.core.serializer import TAG, Encoder, NotReconstructable, decode, describe_error
+from samanta.core.serializer import TAG, Encoder, NotReconstructable, decode, describe_error, object_state
 from samanta.storage.metadata import clear_caches, package_versions
-from samanta.storage.tape import Tape
+from samanta.storage.tape import Tape, TapeFormatError, package_name_problem
 
 MATCH = "match"
 CHANGED = "changed"
@@ -64,16 +66,20 @@ class ReplayedCall:
     differences: list[Difference] = field(default_factory=list)
     outcome: dict[str, Any] | None = None
     effects: dict[str, Any] | None = None
+    context: str | None = None
+    notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.call_id,
             "target": self.target,
+            "context": self.context,
             "status": self.status,
             "reason": self.reason,
             "differences": [d.to_dict() for d in self.differences],
             "outcome": self.outcome,
             "effects": self.effects,
+            "notes": self.notes,
         }
 
     @classmethod
@@ -86,6 +92,8 @@ class ReplayedCall:
             differences=[Difference(d["path"], d["expected"], d["actual"]) for d in data.get("differences", [])],
             outcome=data.get("outcome"),
             effects=data.get("effects"),
+            context=data.get("context"),
+            notes=list(data.get("notes") or []),
         )
 
 
@@ -107,7 +115,11 @@ class ReplayReport:
         return any(result.status in FAILING_STATUSES for result in self.results)
 
     def to_dict(self) -> dict[str, Any]:
+        from samanta import __version__
+
         return {
+            "kind": "replay",
+            "samanta_version": __version__,
             "tape": self.tape,
             "isolated": self.isolated,
             "allowed_effects": self.allowed_effects,
@@ -165,6 +177,7 @@ def replay_tape(
     allow: Iterable[str] = effects.DEFAULT_REPLAY_ALLOW,
     isolate: bool = False,
     timeout: float | None = None,
+    contexts: Sequence[str] = (),
 ) -> ReplayReport:
     """Replay every replayable call in ``tape`` in this process and compare outcomes.
 
@@ -177,19 +190,64 @@ def replay_tape(
     :mod:`samanta.core.effects`); the default allows file reads only.
     ``isolate`` runs the calls in a child process, and ``timeout`` (seconds,
     isolation only) bounds each call; see :mod:`samanta.core.isolation`.
+    ``contexts`` restricts replay to calls recorded in matching pytest tests
+    (node ids or globs) and the calls that produced objects they use.
     """
     options = ReplayOptions(tuple(include), tuple(exclude), check_determinism, strict, effects.validate_categories(allow))
+    if timeout is not None and not isolate:
+        raise ValueError("a per-call timeout needs isolate=True (an in-process call cannot be interrupted safely)")
+    notes: list[str] = []
+    if contexts:
+        tape, notes = select_contexts(tape, contexts)
     if isolate:
         from samanta.core.isolation import replay_isolated
 
-        return replay_isolated(tape, options, timeout)
-    if timeout is not None:
-        raise ValueError("a per-call timeout needs isolate=True (an in-process call cannot be interrupted safely)")
+        report = replay_isolated(tape, options, timeout)
+        report.notes[:0] = notes
+        return report
     report = new_report(tape, options)
+    report.notes.extend(notes)
     session = ReplaySession(tape, options)
-    for call in tape.calls:
-        report.results.append(session.replay_call(call))
+    with session.guarded(report.notes):
+        for call in tape.calls:
+            report.results.append(session.replay_call(call))
     return report
+
+
+def context_matches(context: Any, patterns: Sequence[str]) -> bool:
+    """A pytest node id matches a pattern exactly or as an ``fnmatch`` glob."""
+    if not isinstance(context, str):
+        return False
+    return any(context == pattern or fnmatch.fnmatchcase(context, pattern) for pattern in patterns)
+
+
+def select_contexts(tape: Tape, patterns: Sequence[str]) -> tuple[Tape, list[str]]:
+    """The tape restricted to calls made in matching contexts (pytest tests), plus the calls producing objects they use.
+
+    Returns the reduced tape and notes describing the selection. Raises
+    ``ValueError`` when nothing matches (listing the contexts the tape has).
+    """
+    selected = {call["id"] for call in tape.calls if context_matches(call.get("context"), patterns)}
+    if not selected:
+        available = sorted({c.get("context") for c in tape.calls if isinstance(c.get("context"), str)})
+        hint = f"; contexts in this tape: {', '.join(available[:10])}" + (" ..." if len(available) > 10 else "") if available else (
+            "; this tape has no contexts (record a pytest run with 'samanta record -- pytest' or 'pytest --samanta-record')"
+        )
+        raise ValueError(f"no recorded calls match --context {' '.join(patterns)}{hint}")
+    by_id = {call["id"]: call for call in tape.calls}
+    wanted = set(selected)
+    frontier = list(selected)
+    while frontier:  # producers of objects the selected calls use, transitively
+        new = referenced_producers([by_id[i] for i in frontier if i in by_id]) - wanted
+        wanted |= new
+        frontier = list(new)
+    calls = [call for call in tape.calls if call["id"] in wanted]
+    notes = [f"--context selected {len(selected)} of {len(tape.calls)} calls"]
+    extra = len(wanted & set(by_id)) - len(selected)
+    if extra:
+        notes.append(f"{extra} call(s) from other contexts were replayed too: they create objects the selected calls use")
+    reduced = Tape(tape.metadata, calls, tape.instrumentation, tape.errors, path=tape.path)
+    return reduced, notes
 
 
 def new_report(tape: Tape, options: ReplayOptions, isolated: bool = False) -> ReplayReport:
@@ -207,6 +265,10 @@ class ReplaySession:
     """Replays the calls of one tape in order, keeping objects later calls need."""
 
     def __init__(self, tape: Tape, options: ReplayOptions) -> None:
+        for name in tape.packages:
+            problem = package_name_problem(name)
+            if problem:
+                raise TapeFormatError(f"tape field 'metadata.packages' is invalid: {problem}")
         self.tape = tape
         self.options = options
         self.encoder = Encoder(tape.limits)
@@ -216,13 +278,35 @@ class ReplaySession:
         self.live: dict[Any, Any] = {}
         self.needed = referenced_producers(tape.calls)
 
+    @contextlib.contextmanager
+    def guarded(self, notes: list[str]) -> Iterator[None]:
+        """Police other threads for the whole replay; report what they tried and what outlives it."""
+        monitor = effects.EffectMonitor(block=self.blocked_categories)
+        threads_before = set(threading.enumerate())
+        with effects.background_guard(monitor):
+            yield
+        if monitor.blocked:
+            notes.append(
+                f"other threads attempted {len(monitor.blocked)} side effect(s) that were blocked during replay, "
+                f"e.g. {monitor.blocked[0]}"
+            )
+        remaining = [t.name for t in threading.enumerate() if t not in threads_before and t.is_alive()]
+        if remaining:
+            notes.append(
+                f"{len(remaining)} thread(s) started during replay were still running when it ended "
+                f"({', '.join(remaining[:3])}); their later side effects are not policed"
+            )
+
     def replay_call(self, call: dict[str, Any]) -> ReplayedCall:
         try:
-            return self._replay_call(call)
+            result = self._replay_call(call)
         except KeyboardInterrupt:
             raise
         except Exception as exc:  # malformed tape data or a SAMANTA bug: report per call, keep going
-            return ReplayedCall(call.get("id"), call.get("target"), ERROR, f"SAMANTA could not replay this call: {describe_error(exc)}")
+            result = ReplayedCall(call.get("id"), call.get("target"), ERROR, f"SAMANTA could not replay this call: {describe_error(exc)}")
+        context = call.get("context") if isinstance(call, dict) else None
+        result.context = context if isinstance(context, str) else None
+        return result
 
     # -- one call --------------------------------------------------------------
     def _replay_call(self, call: dict[str, Any]) -> ReplayedCall:
@@ -243,6 +327,12 @@ class ReplaySession:
             return skipped(f"unknown call kind {kind!r}")
         if call["outcome"].get("status") not in ("returned", "raised"):
             return skipped(f"recorded outcome is {call['outcome'].get('status')!r}")
+        stream = call.get("stream")
+        if stream is not None:
+            if not isinstance(stream, dict) or stream.get("kind") not in ("generator", "async-generator") or not isinstance(stream.get("count"), int):
+                return skipped("malformed generator stream in the tape")
+            if stream.get("interactions"):
+                return skipped("the generator was driven with send()/throw() while recording; only plain iteration is replayed")
         recorded_effects = call.get("effects")
         if recorded_effects is not None:
             disallowed = [c for c in effects.CATEGORIES if c in recorded_effects and c not in options.allow]
@@ -255,13 +345,26 @@ class ReplaySession:
         module_name, _, qualname = target.partition(":")
         if not module_matches(module_name, self.packages):
             return skipped(f"target module {module_name!r} is outside the tape's recorded packages")
+        # Importing the module runs its top-level code: guard it like a call.
+        import_monitor = effects.EffectMonitor(block=self.blocked_categories)
         try:
-            func, owner = resolve_target(module_name, qualname, kind, self.packages)
+            with effects.monitoring(import_monitor):
+                func, owner = resolve_target(module_name, qualname, kind, self.packages)
         except _TargetRefused as exc:
             return skipped(f"refused: {exc}")
         except _TargetMissing as exc:
             difference = Difference("target", "callable present", f"unavailable: {exc}")
             return ReplayedCall(call_id, target, CHANGED, "target no longer resolves", [difference])
+        except effects.SideEffectBlocked as exc:
+            return ReplayedCall(
+                call_id, target, BLOCKED, f"importing {module_name} attempted a side effect that is not allowed ({exc}); use --allow to permit"
+            )
+        import_notes = []
+        if import_monitor.blocked:
+            import_notes.append(
+                f"importing {module_name} attempted {len(import_monitor.blocked)} blocked side effect(s) "
+                f"(e.g. {import_monitor.blocked[0]}); the library caught the error, so the module may be partly initialised"
+            )
 
         uses_live = kind == "method" or _mentions_producer([call["args"], call["kwargs"], call.get("receiver")])
         try:
@@ -290,7 +393,10 @@ class ReplaySession:
         if call_id in self.needed and first.produced is not _NOTHING:
             self.live[call_id] = first.produced
         status = CHANGED if differences else MATCH
-        return ReplayedCall(call_id, target, status, None, differences, first.actual["outcome"], first.actual["effects"])
+        notes = import_notes + first.notes
+        if call.get("threads_started"):
+            notes.append(f"the recorded call started {call['threads_started']} thread(s); effects in them were not recorded")
+        return ReplayedCall(call_id, target, status, None, differences, first.actual["outcome"], first.actual["effects"], notes=notes)
 
     def _receiver(self, call: dict[str, Any], kind: str, owner: type | None) -> Any:
         if kind == "classmethod":
@@ -309,7 +415,7 @@ class ReplaySession:
         """Live object produced by replaying call ``call_id``, if it still matches ``summary``."""
         if call_id not in self.live:
             raise NotReconstructable(f"the object produced by call #{call_id} is not available (that call was not replayed successfully)")
-        obj = self.live[call_id]
+        obj = follow_path(self.live[call_id], summary.get("produced_path") or [], call_id)
         current = self.encoder.encode(obj)
         mismatch = diff_encoded(summary, current, "object", strict=self.options.strict)
         if mismatch:
@@ -322,9 +428,32 @@ class ReplaySession:
         args, kwargs = decode(call["args"], self._resolve), decode(call["kwargs"], self._resolve)
         if kind in ("method", "classmethod"):
             args = [receiver, *args]
-        monitor = effects.EffectMonitor(block=self.blocked_categories)
-        with effects.monitoring(monitor):
-            result: CallResult = invoke(func, args, kwargs, self.capture_warnings)
+        stream = call.get("stream")
+        needs_loop = bool(call.get("async")) or inspect.iscoroutinefunction(func) or (stream or {}).get("kind") == "async-generator"
+        # The event loop is created and closed outside the effect guard: its own
+        # setup (e.g. a self-pipe socket pair on Windows) is not the library's doing.
+        loop = None
+        if needs_loop:
+            import asyncio  # only for async calls: importing it costs ~0.15 s
+
+            loop = asyncio.new_event_loop()
+        consumed: dict[str, Any] = {}
+        try:
+            then = self._then(call, loop, stream, consumed)
+            monitor = effects.EffectMonitor(block=self.blocked_categories)
+            threads_before = set(threading.enumerate())
+            with effects.monitoring(monitor):
+                result: CallResult = invoke(func, args, kwargs, self.capture_warnings, then)
+        finally:
+            if loop is not None:
+                try:
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                finally:
+                    loop.close()
+        notes = []
+        started = max(monitor.threads_started, sum(1 for t in threading.enumerate() if t not in threads_before))
+        if started:
+            notes.append(f"started {started} thread(s); they are policed by the replay guard but their effects are not compared")
         error = result.exception
         if isinstance(error, KeyboardInterrupt) and not _recorded_exception_is(call, "builtins.KeyboardInterrupt"):
             raise error  # Ctrl+C during replay stops the replay
@@ -337,10 +466,78 @@ class ReplaySession:
             }
             if kind == "method":
                 actual["receiver_after"] = self.encoder.encode(receiver)
+            if "stream" in consumed:
+                actual["stream"] = consumed["stream"]
         except Exception as exc:
             return _Execution(error=f"the new outcome could not be encoded: {describe_error(exc)}")
-        produced = result.value if error is None else _NOTHING
-        return _Execution(actual=actual, blocked=list(monitor.blocked), produced=produced)
+        produced: Any = _NOTHING
+        if error is None:
+            produced = _ReplayedStream(consumed["items"]) if "items" in consumed else result.value
+        return _Execution(actual=actual, blocked=list(monitor.blocked), produced=produced, notes=notes)
+
+    def _then(self, call: dict[str, Any], loop: Any, stream: dict[str, Any] | None, consumed: dict[str, Any]) -> Any:
+        """Post-processing of the returned value: await a coroutine, or consume a generator like the recording did."""
+        if stream is not None:
+            def consume(value: Any) -> Any:
+                consumed["stream"], consumed["items"] = self._consume(value, stream, loop)
+                return value
+            return consume
+        if loop is not None:
+            def await_result(value: Any) -> Any:
+                if inspect.iscoroutine(value):
+                    return loop.run_until_complete(value)
+                return value
+            return await_result
+        return None
+
+    def _consume(self, value: Any, recorded: dict[str, Any], loop: Any) -> tuple[dict[str, Any], list[Any]]:
+        """Iterate a replayed generator as far as the recorded one went; encode it the same way."""
+        kind = recorded["kind"]
+        actual: dict[str, Any] = {"kind": kind, "items": [], "count": 0, "end": None}
+        live_items: list[Any] = []
+        expected_kind = types.AsyncGeneratorType if kind == "async-generator" else types.GeneratorType
+        if type(value) is not expected_kind:
+            actual["end"] = {"status": "not-a-generator", "type": type(value).__qualname__}
+            return actual, live_items
+        limits = self.encoder.limits
+
+        def step() -> Any:
+            if kind == "async-generator":
+                return loop.run_until_complete(value.__anext__())
+            return next(value)
+
+        stop_types = (StopAsyncIteration,) if kind == "async-generator" else (StopIteration,)
+        target = recorded["count"]
+        recorded_end = (recorded.get("end") or {}).get("status")
+        # Consume as many items as recorded, then one more step if the recording saw the end.
+        steps = target + 1 if recorded_end in ("returned", "raised") else target
+        for _ in range(steps):
+            try:
+                item = step()
+            except stop_types as stop:
+                returned = getattr(stop, "value", None)
+                actual["end"] = {"status": "returned", "value": self.encoder.encode(returned)}
+                break
+            except Exception as exc:
+                actual["end"] = {"status": "raised", "exception": self.encoder.encode(exc)}
+                break
+            if actual["count"] < limits.max_items:
+                actual["items"].append(self.encoder.encode(item))
+                live_items.append(item)
+            else:
+                actual["items_truncated"] = True
+            actual["count"] += 1
+        if actual["end"] is None:
+            # Stopped where the recording stopped (still open, or closed by the caller).
+            actual["end"] = {"status": recorded_end} if recorded_end in ("open", "closed") else {"status": "open"}
+            try:
+                if kind == "async-generator":
+                    loop.run_until_complete(value.aclose())
+                else:
+                    value.close()
+            except Exception as exc:
+                actual["close_error"] = describe_error(exc)
+        return actual, live_items
 
     def _blocked(self, call: dict[str, Any], execution: _Execution) -> ReplayedCall:
         recorded = call.get("effects")
@@ -363,12 +560,20 @@ class ReplaySession:
 _NOTHING = object()
 
 
+class _ReplayedStream:
+    """Items a replayed generator yielded; lineage paths address them as ("item", i)."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self.items = items
+
+
 @dataclass
 class _Execution:
     actual: dict[str, Any] = field(default_factory=dict)
     blocked: list[str] = field(default_factory=list)
     produced: Any = _NOTHING
     error: str | None = None
+    notes: list[str] = field(default_factory=list)
 
 
 def _scrubbed_effects(monitor: effects.EffectMonitor, encoder: Encoder) -> dict[str, Any]:
@@ -391,6 +596,37 @@ def _mentions_producer(data: Any) -> bool:
             return True
         return any(_mentions_producer(value) for value in data.values())
     return False
+
+
+def follow_path(value: Any, path: Any, call_id: Any) -> Any:
+    """Locate an object inside a replayed result by its recorded path (static lookups only)."""
+    if not isinstance(path, list):
+        raise NotReconstructable(f"malformed produced_path {path!r}")
+    for step in path:
+        if not (isinstance(step, list) and len(step) == 2):
+            raise NotReconstructable(f"malformed produced_path step {step!r}")
+        kind, key = step
+        where = f"in the result of call #{call_id}"
+        if kind == "index" and type(value) in (list, tuple) and isinstance(key, int) and not isinstance(key, bool):
+            if not 0 <= key < len(value):
+                raise NotReconstructable(f"item [{key}] is missing {where} (the replayed result has {len(value)} items)")
+            value = value[key]
+        elif kind == "key" and type(value) is dict and isinstance(key, (str, int)) and not isinstance(key, bool):
+            if not dict.__contains__(value, key):
+                raise NotReconstructable(f"key {key!r} is missing {where}")
+            value = dict.__getitem__(value, key)
+        elif kind == "item" and type(value) is _ReplayedStream and isinstance(key, int) and not isinstance(key, bool):
+            if not 0 <= key < len(value.items):
+                raise NotReconstructable(f"generator item {key} was not produced {where}")
+            value = value.items[key]
+        elif kind == "attr" and isinstance(key, str):
+            state, error = object_state(value)
+            if error is not None or not state or key not in state:
+                raise NotReconstructable(f"attribute {key!r} is missing {where}" + (f" ({error})" if error else ""))
+            value = state[key]
+        else:
+            raise NotReconstructable(f"step {step!r} does not apply to a {type(value).__name__} {where}")
+    return value
 
 
 def referenced_producers(calls: Iterable[dict[str, Any]]) -> set[Any]:

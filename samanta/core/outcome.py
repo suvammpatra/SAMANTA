@@ -121,8 +121,18 @@ def _add_filter(item: tuple[Any, ...]) -> None:
     )
 
 
-def invoke(func: Callable[..., Any], args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any], capture_warnings: bool) -> CallResult:
-    """Call ``func`` (used by replay) capturing every warning. Never raises the call's exception."""
+def invoke(
+    func: Callable[..., Any],
+    args: tuple[Any, ...] | list[Any],
+    kwargs: dict[str, Any],
+    capture_warnings: bool,
+    then: Callable[[Any], Any] | None = None,
+) -> CallResult:
+    """Call ``func`` (used by replay) capturing every warning. Never raises the call's exception.
+
+    ``then`` post-processes the returned value inside the same capture (e.g.
+    awaiting a coroutine); an exception it raises is the call's outcome.
+    """
     capture = WarningCapture(capture_warnings, keep_errors=False)
     start = time.perf_counter()
     value: Any = None
@@ -130,6 +140,8 @@ def invoke(func: Callable[..., Any], args: tuple[Any, ...] | list[Any], kwargs: 
     with capture:
         try:
             value = func(*args, **kwargs)
+            if then is not None:
+                value = then(value)
         except BaseException as exc:  # recorded as the outcome
             error = exc
     return CallResult(value, error, capture.captured, time.perf_counter() - start)

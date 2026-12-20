@@ -68,21 +68,48 @@ _QUANTITY_KEY_RE = re.compile(r"^(?:max|min|num|n|count|total|limit)_|_(?:count|
 _MAX_DECIMAL_INT_BITS = 12_000
 
 # Secrets recognisable by their *value*, wherever they appear in a string.
+#
+# Every pattern must run in linear time on hostile input (strings come from
+# arbitrary libraries). Rules followed, and checked by tests/test_security.py:
+# * a pattern may only *start* at the beginning of a run of the characters it
+#   consumes (a negative lookbehind instead of ``\b``), so a long run is never
+#   rescanned from each of its positions;
+# * repetitions that can fail after scanning are bounded or possessive.
 _VALUE_PATTERNS: tuple[tuple[str, str], ...] = (
     # PEM private keys
-    (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)", REDACTED_MARK),
+    (r"-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,64}PRIVATE KEY-----|$)", REDACTED_MARK),
     # credentials embedded in URLs: scheme://user:password@host
-    (r"(?i)\b([a-z][a-z0-9+.\-]*://[^\s/:@]+:)[^\s/@]+@", r"\1" + REDACTED_MARK + "@"),
+    (r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,31}://[^\s/:@]{1,256}:)[^\s/@]{1,512}@", r"\1" + REDACTED_MARK + "@"),
     # HTTP authorization schemes: "Bearer <token>", "Basic <b64>"
-    (r"(?i)\b(bearer|basic|digest|token)(\s+)[A-Za-z0-9._~+/\-]{8,}=*", r"\1\2" + REDACTED_MARK),
+    (r"(?i)(?<![A-Za-z0-9])(bearer|basic|digest|token)(\s{1,16})[A-Za-z0-9._~+/\-]{8,}+=*", r"\1\2" + REDACTED_MARK),
     # well-known token formats
-    (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", REDACTED_MARK),
-    (r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b", REDACTED_MARK),
-    (r"\bxox[abprs]-[A-Za-z0-9\-]{10,}", REDACTED_MARK),
-    (r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}", REDACTED_MARK),
-    (r"\bsk[-_][A-Za-z0-9_\-]{20,}", REDACTED_MARK),
-    (r"\bAIza[0-9A-Za-z_\-]{35}", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}+|github_pat_[A-Za-z0-9_]{40,}+)", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9\-])xox[abprs]-[A-Za-z0-9\-]{10,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}+\.eyJ[A-Za-z0-9_\-]{8,}+\.[A-Za-z0-9_\-]{8,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_\-])sk[-_][A-Za-z0-9_\-]{20,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_\-])AIza[0-9A-Za-z_\-]{35}", REDACTED_MARK),
+    # GitLab, Hugging Face, npm and PyPI tokens; Google OAuth access tokens
+    (r"(?<![A-Za-z0-9_\-])glpat-[A-Za-z0-9_\-]{20,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{30,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_\-])pypi-[A-Za-z0-9_\-]{50,}+", REDACTED_MARK),
+    (r"(?<![A-Za-z0-9_.])ya29\.[A-Za-z0-9_\-]{20,}+", REDACTED_MARK),
+    # Slack/Discord-style webhook URLs carry their secret in the path
+    (r"(?i)(https://hooks\.slack\.com/services/)[A-Za-z0-9/]{10,}+", r"\1" + REDACTED_MARK),
+    (r"(?i)(https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/)[A-Za-z0-9/_\-]{10,}+", r"\1" + REDACTED_MARK),
+    # Azure storage / service bus connection strings
+    (r"(?i)((?:AccountKey|SharedAccessKey|SharedAccessSignature)=)[^;\s'\"]{8,}+", r"\1" + REDACTED_MARK),
 )
+
+# User-supplied patterns (samanta.toml, or a tape's metadata) are checked
+# before use; see regex_problem().
+MAX_REDACT_PATTERNS = 64
+MAX_REDACT_PATTERN_LENGTH = 500
+
+# Strings longer than this are not scanned in full for secrets when deciding
+# whether a fingerprint (sha256) of the whole value may be stored.
+MAX_SCAN_FOR_HASH = 200_000
 
 
 @dataclass(frozen=True)
@@ -117,12 +144,13 @@ class SerializerLimits:
             value = data.get(key, ())
             if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
                 raise ValueError(f"{key} must be a list of strings")
-        for key in ("redact_patterns",):
-            for pattern in data.get(key, ()):
-                try:
-                    re.compile(pattern)
-                except re.error as exc:
-                    raise ValueError(f"invalid regular expression in {key}: {pattern!r} ({exc})") from exc
+        problem = redact_patterns_problem(data.get("redact_patterns", ()))
+        if problem:
+            raise ValueError(f"redact_patterns: {problem}")
+        for key in ("max_depth", "max_items", "max_string", "max_repr"):
+            value = data.get(key, 1)
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= LIMIT_CEILINGS[key]:
+                raise ValueError(f"{key} must be an integer from 1 to {LIMIT_CEILINGS[key]}, got {value!r}")
         return cls(
             max_depth=int(data.get("max_depth", cls.max_depth)),
             max_items=int(data.get("max_items", cls.max_items)),
@@ -133,6 +161,127 @@ class SerializerLimits:
             redact_patterns=tuple(data.get("redact_patterns", ())),
             call_repr=bool(data.get("call_repr", True)),
         )
+
+
+# Upper bounds for SerializerLimits values read from configuration or tapes.
+LIMIT_CEILINGS = {"max_depth": 50, "max_items": 100_000, "max_string": 10_000_000, "max_repr": 1_000_000}
+
+
+def regex_problem(pattern: str) -> str | None:
+    """Why a user-supplied redaction pattern is refused, or ``None`` if it is accepted.
+
+    Patterns are applied to every recorded string, including ones from a
+    tape someone else wrote, so they must not be able to take exponential
+    time. Refused: invalid syntax, very long patterns, backreferences, a
+    variable-length repetition nested inside an unbounded one (``(a+)+``) and
+    an alternation whose branches can start with the same character inside an
+    unbounded repetition (``(a|ab)*``). This is a conservative static check;
+    rewrite a refused pattern with possessive quantifiers or atomic groups.
+    """
+    if not isinstance(pattern, str):
+        return f"pattern must be a string, got {type(pattern).__name__}"
+    if len(pattern) > MAX_REDACT_PATTERN_LENGTH:
+        return f"pattern is longer than {MAX_REDACT_PATTERN_LENGTH} characters"
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        return f"invalid regular expression {pattern!r} ({exc})"
+    try:
+        from re import _parser  # CPython's regex parser (3.11+); used read-only
+        tree = _parser.parse(pattern)
+    except Exception:  # an interpreter without it: fall back to a textual check
+        if re.search(r"\\[1-9]|\(\?P=|\([^()]*[+*}]\)[+*{]", pattern):
+            return f"pattern {pattern!r} may take exponential time (nested repetition or backreference)"
+        return None
+    reason = _regex_tree_problem(tree, _parser, inside_unbounded=False)
+    return f"pattern {pattern!r} may take exponential time: {reason}" if reason else None
+
+
+def redact_patterns_problem(patterns: Any) -> str | None:
+    if not isinstance(patterns, (list, tuple)):
+        return "must be a list of strings"
+    if len(patterns) > MAX_REDACT_PATTERNS:
+        return f"at most {MAX_REDACT_PATTERNS} patterns are allowed"
+    for pattern in patterns:
+        problem = regex_problem(pattern)
+        if problem:
+            return problem
+    return None
+
+
+def _regex_tree_problem(tree: Any, parser: Any, inside_unbounded: bool) -> str | None:
+    constants = parser._constants if hasattr(parser, "_constants") else parser
+    maxrepeat = constants.MAXREPEAT
+    for op, av in tree:
+        name = str(op)
+        if name in ("GROUPREF", "GROUPREF_EXISTS"):
+            return "backreferences are not allowed"
+        if name in ("MAX_REPEAT", "MIN_REPEAT"):
+            low, high, sub = av
+            unbounded = high is maxrepeat or high > 1000
+            if inside_unbounded and high != low:
+                return "a repetition is nested inside an unbounded repetition"
+            if unbounded and _ambiguous_branch(sub, parser):
+                return "an alternation with overlapping branches is repeated without bound"
+            reason = _regex_tree_problem(sub, parser, inside_unbounded or unbounded)
+            if reason:
+                return reason
+        elif name == "POSSESSIVE_REPEAT" or name == "ATOMIC_GROUP":
+            sub = av[2] if name == "POSSESSIVE_REPEAT" else av
+            reason = _regex_tree_problem(sub, parser, False)  # no backtracking into these
+            if reason:
+                return reason
+        elif name == "SUBPATTERN":
+            reason = _regex_tree_problem(av[-1], parser, inside_unbounded)
+            if reason:
+                return reason
+        elif name == "BRANCH":
+            for branch in av[1]:
+                reason = _regex_tree_problem(branch, parser, inside_unbounded)
+                if reason:
+                    return reason
+        elif name in ("ASSERT", "ASSERT_NOT"):
+            reason = _regex_tree_problem(av[1], parser, False)
+            if reason:
+                return reason
+    return None
+
+
+def _first_chars(tree: Any) -> set[int] | None:
+    """Characters a subpattern can start with; ``None`` = unknown / any."""
+    for op, av in tree:
+        name = str(op)
+        if name == "LITERAL":
+            return {av}
+        if name == "SUBPATTERN":
+            return _first_chars(av[-1])
+        if name in ("AT",):
+            continue  # anchors consume nothing
+        return None
+    return set()
+
+
+def _ambiguous_branch(tree: Any, parser: Any) -> bool:
+    """Does a repeated body contain an alternation whose branches may start alike?
+
+    Empty branches (``a|ab`` is parsed as ``a(?:|b)``) and branches whose first
+    character is not a plain literal count as ambiguous: conservative.
+    """
+    for op, av in tree:
+        name = str(op)
+        if name == "SUBPATTERN" and _ambiguous_branch(av[-1], parser):
+            return True
+        if name == "BRANCH":
+            seen: set[int] = set()
+            for branch in av[1]:
+                first = _first_chars(branch)
+                if not first or first & seen:
+                    return True
+                seen |= first
+            for branch in av[1]:
+                if _ambiguous_branch(branch, parser):
+                    return True
+    return False
 
 
 class Scrubber:
@@ -150,11 +299,14 @@ class Scrubber:
                 # "secret_key", "password") so that e.g. "tokenizer=" is left alone.
                 rules.append((
                     re.compile(
-                        r"(?i)((?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_\-.])*(?:" + keys + r")s?(?:[_\-.][A-Za-z0-9_\-.]*)?"
-                        r"['\"]?\s*[=:]\s*['\"]?)([^\s'\"&;,}]+)"
+                        r"(?i)((?<![A-Za-z0-9])(?:" + keys + r")s?(?:[_\-.][A-Za-z0-9_\-.]{0,64})?"
+                        r"['\"]?\s{0,16}[=:]\s{0,16}['\"]?)([^\s'\"&;,}]+)"
                     ),
                     r"\1" + REDACTED_MARK,
                 ))
+        problem = redact_patterns_problem(limits.redact_patterns)
+        if problem:
+            raise ValueError(f"redact_patterns: {problem}")
         rules += [(re.compile(pattern), REDACTED_MARK) for pattern in limits.redact_patterns]
         self._rules = rules
 
@@ -237,8 +389,8 @@ def _strip_addresses(data: Any) -> Any:
     if isinstance(data, dict):
         out = {}
         for key, value in data.items():
-            if key == "produced_by":
-                continue  # call ids are tape-local
+            if key in ("produced_by", "produced_path"):
+                continue  # lineage links are tape-local
             if key == "repr" and isinstance(value, str):
                 out[key] = normalize_repr(value)
             else:
@@ -406,21 +558,25 @@ class Encoder:
 
     def _encode_str(self, value: str) -> Any:
         limits = self.limits
-        scrubbed = self.scrub(value)
-        redacted = scrubbed != value
-        if len(value) <= limits.max_string and not redacted:
-            return value
-        result: dict[str, Any] = {TAG: "str"}
-        if redacted:
+        if len(value) <= limits.max_string:
+            scrubbed = self.scrub(value)
+            if scrubbed == value:
+                return value
+            return {TAG: "str", "redacted": True, "value": scrubbed}
+        # Only the stored prefix is kept, so only the prefix needs scrubbing (the
+        # whole string could be huge). A fingerprint of the full value is stored
+        # only when the full value was scanned and holds nothing secret-looking.
+        raw_prefix = value[: limits.max_string]
+        prefix = self.scrub(raw_prefix)
+        result: dict[str, Any] = {TAG: "str", "truncated": True, "length": len(value), "prefix": prefix}
+        if prefix != raw_prefix:
             result["redacted"] = True
-        if len(value) > limits.max_string:
-            # The prefix is scrubbed again on its own: a secret cut in half at the
-            # boundary no longer matches the patterns above.
-            result.update(truncated=True, length=len(value), prefix=self.scrub(scrubbed[: limits.max_string]))
-            if not redacted:
-                result["sha256"] = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+        elif len(value) > MAX_SCAN_FOR_HASH:
+            result["sha256_omitted"] = "too long to scan for secrets"
+        elif self.scrub(value) != value:
+            result["redacted"] = True
         else:
-            result["value"] = scrubbed
+            result["sha256"] = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
         return result
 
     def _encode_exception(self, exc: BaseException, depth: int, active: set[int]) -> dict[str, Any]:
@@ -442,10 +598,12 @@ class Encoder:
         if self._origin_of is not None:
             origin = self._origin_of(value)
             if origin is not None:
-                result["produced_by"] = origin
+                result["produced_by"], path = origin
+                if path:
+                    result["produced_path"] = [list(step) for step in path]
         if id(value) in active or depth >= self.limits.max_depth:
             return result
-        state, state_error = _object_state(value)
+        state, state_error = object_state(value)
         if state_error is not None:
             result["state_error"] = state_error
         elif state:
@@ -486,7 +644,7 @@ def _ref_name(obj: Any) -> str:
     return f"{module}:{qualname}"
 
 
-def _object_state(value: Any) -> tuple[dict[str, Any] | None, str | None]:
+def object_state(value: Any) -> tuple[dict[str, Any] | None, str | None]:
     """Shallow instance state from ``__dict__`` and ``__slots__``. Does not call user methods."""
     state: dict[str, Any] = {}
     try:

@@ -21,7 +21,11 @@ audit-hook guard in :mod:`samanta.core.effects`).
 Protocol: the parent sends a JSON job on the child's stdin. The child moves
 its original stdout to a private channel, points file descriptor 1 at stderr
 (so whatever the library prints cannot corrupt the channel) and writes one
-JSON line per event: ``start`` before each call and ``result`` after it.
+JSON line per event: ``start`` before each call and ``result`` after it. Each
+line carries a random per-worker token, so output that reaches the channel
+by accident is never taken for an event; malformed events stop the replay
+with an error instead of being trusted. (Code running in the child could
+still find and write to the channel on purpose: isolation is not a sandbox.)
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import collections
 import json
 import os
 import queue
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -43,7 +48,7 @@ from samanta.core.serializer import describe_error
 from samanta.storage.tape import Tape, load_tape
 
 
-MARKER = "@@samanta-worker@@ "
+MARKER = "@@samanta-worker@@"
 STARTUP_TIMEOUT = 120.0  # seconds for the child to start and load the tape
 STDERR_TAIL_LINES = 20
 
@@ -79,7 +84,8 @@ def replay_isolated(tape: Tape, options: ReplayOptions, timeout: float | None = 
 
 class _Worker:
     def __init__(self, tape_path: Path, options: ReplayOptions, start: int) -> None:
-        job = {"tape": str(tape_path), "options": options.to_dict(), "start": start, "sys_path": _import_path()}
+        self.marker = f"{MARKER}{secrets.token_hex(16)} "
+        job = {"tape": str(tape_path), "options": options.to_dict(), "start": start, "sys_path": _import_path(), "marker": self.marker}
         try:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "samanta.core.isolation"],
@@ -131,20 +137,31 @@ class _Worker:
                     self._failure(tape_calls, current, CRASHED, f"the replay worker died during this call (exit code {code}){self._stderr_note()}")
                 )
                 return current + 1
-            kind = event.get("event")
+            kind = event.get("event") if isinstance(event, dict) else None
             if kind == "start":
-                current = event["index"]
+                if event.get("index") != next_index or current is not None:
+                    raise IsolationError(f"the replay worker sent an out-of-order event: {str(event)[:200]}")
+                current = next_index
                 deadline = None if timeout is None else time.monotonic() + timeout
             elif kind == "result":
-                report.results.append(ReplayedCall.from_dict(event["result"]))
+                if current is None or event.get("index") != current:
+                    raise IsolationError(f"the replay worker sent an out-of-order event: {str(event)[:200]}")
+                try:
+                    report.results.append(ReplayedCall.from_dict(event["result"]))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise IsolationError(f"the replay worker sent a malformed result: {describe_error(exc)}") from exc
                 current = None
-                next_index = event["index"] + 1
+                next_index += 1
                 deadline = time.monotonic() + STARTUP_TIMEOUT
             elif kind == "done":
                 self.process.wait()
                 return next_index
+            elif kind == "notes":
+                report.notes.extend(str(note) for note in event.get("notes") or [])
             elif kind == "fatal":
                 raise IsolationError(f"the replay worker failed: {event.get('error')}")
+            else:
+                raise IsolationError(f"the replay worker sent an unknown event: {str(event)[:200]}")
 
     def _failure(self, calls: list[dict[str, Any]], index: int, status: str, reason: str) -> ReplayedCall:
         call = calls[index]
@@ -159,9 +176,9 @@ class _Worker:
     def _read_events(self, stream: IO[bytes]) -> None:
         for raw in stream:
             line = raw.decode("utf-8", "replace")
-            if line.startswith(MARKER):
+            if line.startswith(self.marker):
                 try:
-                    self.events.put(json.loads(line[len(MARKER):]))
+                    self.events.put(json.loads(line[len(self.marker):]))
                 except json.JSONDecodeError:
                     self.events.put({"event": "fatal", "error": f"unreadable worker message: {line[:200]!r}"})
         self.events.put(None)
@@ -194,12 +211,15 @@ def _worker_main() -> int:
     os.dup2(2, 1)  # library output to fd 1 now goes to stderr, never into the channel
     sys.stdout = sys.stderr
 
+    marker = MARKER + " "
+
     def emit(event: dict[str, Any]) -> None:
-        channel.write(MARKER + json.dumps(event, ensure_ascii=True) + "\n")
+        channel.write(marker + json.dumps(event, ensure_ascii=True) + "\n")
         channel.flush()
 
     try:
         job = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        marker = str(job["marker"])
         for entry in reversed(job["sys_path"]):
             if entry not in sys.path:
                 sys.path.insert(0, entry)
@@ -209,10 +229,14 @@ def _worker_main() -> int:
     except Exception as exc:
         emit({"event": "fatal", "error": describe_error(exc)})
         return 2
-    for index in range(start, len(tape.calls)):
-        emit({"event": "start", "index": index})
-        result = session.replay_call(tape.calls[index])
-        emit({"event": "result", "index": index, "result": result.to_dict()})
+    notes: list[str] = []
+    with session.guarded(notes):
+        for index in range(start, len(tape.calls)):
+            emit({"event": "start", "index": index})
+            result = session.replay_call(tape.calls[index])
+            emit({"event": "result", "index": index, "result": result.to_dict()})
+    if notes:
+        emit({"event": "notes", "notes": notes})
     emit({"event": "done"})
     channel.close()
     return 0

@@ -466,14 +466,19 @@ def test_record_help(capsys):
 
 
 # -- extra: lazy results, memory bound ----------------------------------------------------
-def test_functions_returning_generators_are_not_replayable(make_package):
-    make_package("genlib", {"__init__.py": "def numbers(n):\n    return (i for i in range(n))\n"})
+def test_functions_returning_generators_record_their_items(make_package):
+    # 0.1 marked these "not replayable (lazy generator)"; since 0.2 the items are recorded and replayed.
+    make_package("genlib", {"__init__.py": "def numbers(n):\n    return (i for i in range(n))\n\ndef later():\n    async def coro():\n        return 1\n    return coro()\n"})
     import genlib
 
     with recorder_for("genlib") as recorder:
         list(genlib.numbers(3))
-    replay = recorder.tape.calls[0]["replay"]
-    assert replay["replayable"] is False and "lazy generator" in replay["reason"]
+        pending = genlib.later()
+        pending.close()
+    numbers, later = recorder.tape.calls
+    assert numbers["replay"]["replayable"] is True and numbers["stream"]["items"] == [0, 1, 2]
+    # A coroutine returned by a plain function is still awaited elsewhere: not attributable.
+    assert later["replay"]["replayable"] is False and "lazy coroutine" in later["replay"]["reason"]
 
 
 def test_max_calls_bounds_the_recording(make_recorder):

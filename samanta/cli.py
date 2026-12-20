@@ -31,7 +31,8 @@ class CliError(Exception):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="samanta",
-        description="SAMANTA - record, replay and compare how your code uses third-party libraries.",
+        description="SAMANTA - record, replay and compare how your code uses third-party libraries; "
+        "map the APIs it uses (surface) and check its minimum versions (floor).",
     )
     parser.add_argument("--version", action="version", version=f"samanta {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
@@ -41,7 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--package", "-p", action="append", default=[], metavar="NAME", help="import name to record (repeatable); overrides detection")
 
     p = sub.add_parser("deps", help="show declared dependencies, installed versions and import names")
-    p.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON (same as --format json)")
+    _add_format(p)
 
     p = sub.add_parser(
         "record",
@@ -54,6 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="summarise a recorded tape")
     p.add_argument("tape", nargs="?", help="tape path or name (default: most recent)")
     p.add_argument("--verbose", "-v", action="store_true")
+    p.add_argument("--context", action="append", default=[], metavar="TEST_ID", help="only calls recorded in this pytest test (node id or glob; repeatable)")
+    p.add_argument("--list-contexts", action="store_true", help="list the pytest tests in the tape and their call counts")
+    _add_format(p)
 
     p = sub.add_parser("tapes", help="list recorded tapes")
 
@@ -73,15 +78,58 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--isolate", action="store_true", help="replay in a child process so crashes and hangs cannot stop SAMANTA")
     p.add_argument("--timeout", type=float, metavar="SECONDS", help="per-call time limit (requires --isolate)")
+    p.add_argument(
+        "--context", action="append", default=[], metavar="TEST_ID",
+        help="only replay calls recorded in this pytest test (node id or glob; repeatable), plus calls creating objects they use",
+    )
     p.add_argument("--json", metavar="FILE", help="also write the full report as JSON")
+    p.add_argument("--junit", metavar="FILE", help="also write a JUnit XML report (one test case per call)")
     p.add_argument("--verbose", "-v", action="store_true", help="list matched and skipped calls too")
+    _add_format(p)
 
     p = sub.add_parser("compare", help="compare two tapes call by call")
     p.add_argument("baseline", help="baseline tape path or name")
     p.add_argument("candidate", help="candidate tape path or name")
     p.add_argument("--strict", action="store_true", help="also compare private attributes of returned objects")
     p.add_argument("--json", metavar="FILE", help="also write the full comparison as JSON")
+    p.add_argument("--junit", metavar="FILE", help="also write a JUnit XML report")
+    _add_format(p)
+
+    p = sub.add_parser("surface", help="map the third-party APIs the project uses (static analysis, optionally merged with tapes)")
+    p.add_argument("paths", nargs="*", help="files or directories to analyse (default: the whole project)")
+    p.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip relative paths matching this pattern (repeatable)")
+    p.add_argument("--tape", action="append", default=[], metavar="NAME", help="merge calls recorded in this tape as observed usage (repeatable)")
+    p.add_argument("--dependency", "-d", action="append", default=[], metavar="DIST", help="only show this distribution (repeatable)")
+    p.add_argument("--no-index", action="store_true", help="do not look APIs up in the installed distributions")
+    p.add_argument("--output", "-o", metavar="FILE", help="write the JSON report to FILE")
+    p.add_argument("--verbose", "-v", action="store_true", help="list every location and unresolved reference")
+    _add_format(p)
+
+    p = sub.add_parser("floor", help="check declared minimum versions against the APIs the project uses")
+    p.add_argument("paths", nargs="*", help="files or directories to analyse (default: the whole project)")
+    p.add_argument("--dependency", "-d", action="append", default=[], metavar="DIST", help="only check this distribution (repeatable)")
+    p.add_argument("--explain", action="append", default=[], metavar="DIST", help="show the evidence for DIST, with the introduction version of every API")
+    p.add_argument("--strict", action="store_true", help="exit 1 unless every checked dependency is VERIFIED")
+    p.add_argument("--offline", action="store_true", help="use cached release data only; never contact the index")
+    p.add_argument("--refresh", action="store_true", help="re-fetch release lists even if the cached ones are recent")
+    p.add_argument("--index-url", metavar="URL", help="PyPI-compatible index (HTTPS; default https://pypi.org)")
+    p.add_argument("--find-links", metavar="DIR", help="read releases from a directory of wheels/sdists instead of an index")
+    p.add_argument("--cache-dir", metavar="DIR", help="API snapshot cache directory (default: the user cache directory)")
+    p.add_argument("--no-cache", action="store_true", help="do not read or write the cache")
+    p.add_argument("--no-removals", action="store_true", help="do not check whether newer releases removed used APIs")
+    p.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip relative paths matching this pattern (repeatable)")
+    p.add_argument("--tape", action="append", default=[], metavar="NAME", help="include APIs observed in this tape (repeatable)")
+    p.add_argument("--output", "-o", metavar="FILE", help="write the JSON report to FILE")
+    p.add_argument("--verbose", "-v", action="store_true", help="show every API and inspected version")
+    _add_format(p)
     return parser
+
+
+def _add_format(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--format", choices=("text", "json"), default="text",
+        help="output format on stdout (json: one machine-readable document, nothing else)",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -161,7 +209,7 @@ def cmd_deps(args: argparse.Namespace) -> int:
     from samanta.reporting import dependency_report
 
     report = analyze_project(find_project_dir())
-    if args.json:
+    if args.json or args.format == "json":
         print(json.dumps(report.to_dict(), indent=2))
     else:
         print(dependency_report(report))
@@ -218,10 +266,34 @@ def cmd_record(args: argparse.Namespace, command: list[str]) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    from samanta.reporting import recording_report
+    from samanta.core.replay import select_contexts
+    from samanta.reporting import contexts_summary, recording_report, recording_summary
 
     tape = _load(args.tape)
-    print(recording_report(tape, verbose=args.verbose))
+    if args.list_contexts:
+        contexts = contexts_summary(tape)
+        if args.format == "json":
+            print(json.dumps({"kind": "contexts", "samanta_version": __version__, "tape": str(tape.path), "contexts": contexts}, indent=2))
+        elif not contexts:
+            print("No pytest test contexts in this tape (record with 'samanta record -- pytest' or 'pytest --samanta-record').")
+        else:
+            for entry in contexts:
+                print(f"{entry['calls']:>6}  {entry['context']}")
+        return EXIT_OK
+    notes: list[str] = []
+    if args.context:
+        try:
+            tape, notes = select_contexts(tape, args.context)
+        except ValueError as exc:
+            raise CliError(str(exc)) from exc
+    if args.format == "json":
+        summary = recording_summary(tape)
+        summary["notes"] = notes
+        print(json.dumps(summary, indent=2, ensure_ascii=True))
+    else:
+        print(recording_report(tape, verbose=args.verbose))
+        for note in notes:
+            print(f"Note: {note}")
     return EXIT_OK
 
 
@@ -268,13 +340,22 @@ def cmd_replay(args: argparse.Namespace) -> int:
             allow=allow,
             isolate=args.isolate,
             timeout=args.timeout,
+            contexts=args.context,
         )
     except IsolationError as exc:
         print(f"samanta replay: {exc}", file=sys.stderr)
         return EXIT_INTERNAL
-    print(replay_report(report, verbose=args.verbose))
-    if args.json:
-        _write_json(args.json, report.to_dict())
+    except ValueError as exc:  # --context matched nothing
+        raise CliError(str(exc)) from exc
+    configured = _configured_packages()
+    unexpected = [name for name in tape.packages if configured is not None and name not in configured]
+    if unexpected:
+        report.notes.insert(0, f"this tape replays packages not configured for this project: {', '.join(unexpected)} (only replay tapes you trust)")
+    _emit(args, report.to_dict(), lambda: replay_report(report, verbose=args.verbose))
+    if args.junit:
+        from samanta.reporting import replay_junit
+
+        _write_file(args.junit, replay_junit(report), "JUnit report", quiet=args.format == "json")
     return EXIT_DIFFERENCES if report.has_differences else EXIT_OK
 
 
@@ -283,10 +364,98 @@ def cmd_compare(args: argparse.Namespace) -> int:
     from samanta.reporting import comparison_report
 
     comparison = compare_tapes(_load(args.baseline), _load(args.candidate), strict=args.strict)
-    print(comparison_report(comparison))
-    if args.json:
-        _write_json(args.json, comparison.to_dict())
+    _emit(args, comparison.to_dict(), lambda: comparison_report(comparison))
+    if args.junit:
+        from samanta.reporting import comparison_junit
+
+        _write_file(args.junit, comparison_junit(comparison), "JUnit report", quiet=args.format == "json")
     return EXIT_DIFFERENCES if comparison.has_differences else EXIT_OK
+
+
+def cmd_surface(args: argparse.Namespace) -> int:
+    from packaging.utils import canonicalize_name
+
+    from samanta.analyzers.api_surface import analyze_surface
+    from samanta.reporting import surface_report
+
+    config = _config()
+    project = config.project_dir
+    tapes = [_load(name) for name in args.tape]
+    report = analyze_surface(
+        project, paths=args.paths, exclude=[*config.analysis_exclude, *args.exclude], tapes=tapes, check_installed=not args.no_index
+    )
+    if args.dependency:
+        wanted = {canonicalize_name(name) for name in args.dependency}
+        unknown = wanted - set(report.dependencies)
+        if unknown:
+            raise CliError(f"no usage of {', '.join(sorted(unknown))} was found (used: {', '.join(sorted(report.dependencies)) or 'none'})")
+        report.dependencies = {name: dep for name, dep in report.dependencies.items() if name in wanted}
+    _emit(args, report.to_dict(), lambda: surface_report(report, verbose=args.verbose))
+    if args.output:
+        _write_json(args.output, report.to_dict(), quiet=args.format == "json")
+    return EXIT_OK
+
+
+def cmd_floor(args: argparse.Namespace) -> int:
+    from packaging.utils import canonicalize_name
+
+    from samanta.analyzers.dependency_floor import TOO_LOW, VERIFIED, analyze_floor
+    from samanta.analyzers.releases import DEFAULT_INDEX_URL, ReleaseError
+    from samanta.reporting import floor_report
+
+    config = _config()
+    project = config.project_dir
+    find_links = args.find_links or config.find_links
+    index_url = args.index_url or config.index_url or DEFAULT_INDEX_URL
+    if args.find_links and args.index_url:
+        raise CliError("use either --find-links or --index-url, not both")
+    tapes = [_load(name) for name in args.tape]
+    try:
+        report = analyze_floor(
+            project,
+            index_url=index_url,
+            find_links=find_links,
+            offline=args.offline,
+            refresh=args.refresh,
+            cache_dir=args.cache_dir or config.cache_dir,
+            use_cache=not args.no_cache,
+            dependencies=args.dependency,
+            paths=args.paths,
+            exclude=[*config.analysis_exclude, *args.exclude],
+            tapes=tapes,
+            explain=args.explain,
+            check_removals=not args.no_removals,
+        )
+    except ReleaseError as exc:
+        raise CliError(str(exc)) from exc
+    if args.explain:
+        known = set(report.dependencies)
+        unknown = [name for name in args.explain if canonicalize_name(name) not in known]
+        if unknown:
+            raise CliError(f"--explain {', '.join(unknown)}: not checked (checked: {', '.join(sorted(known)) or 'none'})")
+    _emit(args, report.to_dict(), lambda: floor_report(report, explain={canonicalize_name(n) for n in args.explain}, verbose=args.verbose))
+    if args.output:
+        _write_json(args.output, report.to_dict(), quiet=args.format == "json")
+    statuses = [d.status for d in report.dependencies.values()]
+    if TOO_LOW in statuses or (args.strict and any(status != VERIFIED for status in statuses)):
+        return EXIT_DIFFERENCES
+    return EXIT_OK
+
+
+def _emit(args: argparse.Namespace, data: dict[str, Any], render_text: Any) -> None:
+    """Print text or JSON on stdout; also write ``--json FILE`` when given."""
+    if args.format == "json":
+        print(json.dumps(data, indent=2, ensure_ascii=True))
+    else:
+        print(render_text())
+    if getattr(args, "json", None):
+        _write_json(args.json, data, quiet=args.format == "json")
+
+
+def _configured_packages() -> list[str] | None:
+    """Packages this project records (None when there is no SAMANTA configuration)."""
+    config = _config()
+    return config.packages if config.source is not None else None
 
 
 def _load(reference: str | None) -> Any:
@@ -299,12 +468,17 @@ def _load(reference: str | None) -> Any:
         raise CliError(str(exc)) from exc
 
 
-def _write_json(path: str, data: dict[str, Any]) -> None:
+def _write_json(path: str, data: dict[str, Any], quiet: bool = False) -> None:
+    _write_file(path, json.dumps(data, indent=2, ensure_ascii=True) + "\n", "JSON report", quiet)
+
+
+def _write_file(path: str, text: str, what: str, quiet: bool = False) -> None:
     try:
-        Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+        Path(path).write_text(text, encoding="utf-8")
     except OSError as exc:
-        raise CliError(f"could not write the JSON report to {path}: {exc}") from exc
-    print(f"JSON report written to {path}")
+        raise CliError(f"could not write the {what} to {path}: {exc}") from exc
+    # With --format json, stdout carries only the JSON document.
+    print(f"{what} written to {path}", file=sys.stderr if quiet else sys.stdout)
 
 
 _HANDLERS = {
@@ -315,6 +489,8 @@ _HANDLERS = {
     "tapes": cmd_tapes,
     "replay": cmd_replay,
     "compare": cmd_compare,
+    "surface": cmd_surface,
+    "floor": cmd_floor,
 }
 
 

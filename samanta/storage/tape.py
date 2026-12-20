@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import re
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,11 @@ FORMAT_VERSION = 1
 TAPE_SUFFIX = ".json"
 
 _TAPE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+
+# Encoded values are bounded by SerializerLimits.max_depth (at most 50), which
+# needs far fewer JSON levels than this. Deeper documents are hand-made, and
+# would exhaust the recursion limit in comparison and decoding code.
+MAX_JSON_DEPTH = 256
 
 # Expected JSON types of the fields every call record carries.
 _CALL_FIELDS: dict[str, type | tuple[type, ...]] = {
@@ -36,6 +42,42 @@ _CALL_FIELDS: dict[str, type | tuple[type, ...]] = {
 
 class TapeFormatError(ValueError):
     """The file is not a SAMANTA tape this version can read."""
+
+
+def package_name_problem(name: object) -> str | None:
+    """Why ``name`` cannot be a recorded (and so replayed) package, or ``None``.
+
+    Replay executes callables only from a tape's packages, so a tape must not
+    be able to name the standard library (``os``, ``posix``, ``nt``...) or
+    SAMANTA itself as one.
+    """
+    if not isinstance(name, str) or not name:
+        return f"invalid package name: {name!r}"
+    if not all(part.isidentifier() for part in name.split(".")):
+        return f"{name!r} is not an importable module name (use the import name, e.g. 'yaml' not 'PyYAML')"
+    top = name.split(".")[0]
+    if top == "samanta":
+        return "SAMANTA cannot record itself"
+    if top in sys.stdlib_module_names:
+        return f"{name!r} is part of the standard library; SAMANTA records third-party packages only"
+    return None
+
+
+def json_depth_exceeds(data: Any, limit: int = MAX_JSON_DEPTH) -> bool:
+    """True if ``data`` nests lists/objects deeper than ``limit`` (iterative: no recursion)."""
+    stack: list[tuple[Any, int]] = [(data, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, dict):
+            children: Any = value.values()
+        elif isinstance(value, list):
+            children = value
+        else:
+            continue
+        if depth > limit:
+            return True
+        stack.extend((child, depth + 1) for child in children if isinstance(child, (dict, list)))
+    return False
 
 
 @dataclass
@@ -81,6 +123,12 @@ class Tape:
                 raise TapeFormatError(f"tape field {key!r} must be a {kind.__name__}{where}")
         if not isinstance(data["metadata"].get("packages", {}), dict):
             raise TapeFormatError(f"tape field 'metadata.packages' must be an object{where}")
+        for name in data["metadata"].get("packages", {}):
+            problem = package_name_problem(name)
+            if problem:
+                raise TapeFormatError(f"tape field 'metadata.packages' is invalid{where}: {problem}")
+        if json_depth_exceeds(data):
+            raise TapeFormatError(f"tape data is nested more than {MAX_JSON_DEPTH} levels deep{where}; SAMANTA never writes such tapes")
         if not isinstance(data["metadata"].get("limits", {}), dict):
             raise TapeFormatError(f"tape field 'metadata.limits' must be an object{where}")
         try:

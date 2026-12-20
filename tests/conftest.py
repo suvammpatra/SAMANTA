@@ -142,6 +142,17 @@ def write_fakelib(root: Path, core_source: str = FAKELIB_CORE, version: str = "1
     return root
 
 
+def rewrite_module(path: Path, source: str) -> None:
+    """Rewrite a library source file in place, discarding its cached bytecode.
+
+    An edit that keeps the file size, made within the same second as the first
+    write, would otherwise be ignored: CPython validates .pyc files by
+    (mtime in whole seconds, size).
+    """
+    path.write_text(textwrap.dedent(source), encoding="utf-8")
+    shutil.rmtree(path.parent / "__pycache__", ignore_errors=True)
+
+
 def forget_fakelib() -> None:
     for name in [n for n in sys.modules if n == "fakelib" or n.startswith("fakelib.")]:
         del sys.modules[name]
@@ -217,4 +228,45 @@ def make_package(tmp_path_factory: pytest.TempPathFactory):
 def unload(name: str) -> None:
     for module in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
         del sys.modules[module]
+    importlib.invalidate_caches()
+
+
+def write_dist(site: Path, name: str, version: str, files: dict[str, str], top_level: list[str] | None = None) -> Path:
+    """Write an installed-looking distribution (sources + dist-info with RECORD) into ``site``."""
+    for relative, source in files.items():
+        target = site / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(textwrap.dedent(source), encoding="utf-8")
+    normalized = name.replace("-", "_")
+    dist_info = site / f"{normalized}-{version}.dist-info"
+    dist_info.mkdir(parents=True, exist_ok=True)
+    (dist_info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+    tops = top_level or sorted({relative.split("/")[0].removesuffix(".py") for relative in files})
+    (dist_info / "top_level.txt").write_text("\n".join(tops) + "\n", encoding="utf-8")
+    record = [f"{relative},," for relative in files] + [f"{dist_info.name}/{f},," for f in ("METADATA", "top_level.txt", "RECORD")]
+    (dist_info / "RECORD").write_text("\n".join(record) + "\n", encoding="utf-8")
+    return site
+
+
+@pytest.fixture
+def make_dist(tmp_path_factory: pytest.TempPathFactory):
+    """``make_dist(name, version, files)``: an installed distribution visible to importlib.metadata for the test."""
+    from samanta.storage.metadata import clear_caches
+
+    site = tmp_path_factory.mktemp("dist-site")
+    sys.path.insert(0, str(site))
+    tops: set[str] = set()
+
+    def factory(name: str, version: str, files: dict[str, str], top_level: list[str] | None = None) -> Path:
+        write_dist(site, name, version, files, top_level)
+        tops.update(relative.split("/")[0].removesuffix(".py") for relative in files)
+        clear_caches()
+        importlib.invalidate_caches()
+        return site
+
+    yield factory
+    sys.path.remove(str(site))
+    for top in tops:
+        unload(top)
+    clear_caches()
     importlib.invalidate_caches()

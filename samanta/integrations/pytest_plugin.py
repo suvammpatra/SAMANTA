@@ -50,6 +50,8 @@ def pytest_configure(config: pytest.Config) -> None:
             project_roots=settings.project_roots,
             limits=settings.limits,
             capture_warnings=settings.capture_warnings,
+            capture_effects=settings.capture_effects,
+            max_calls=settings.max_calls,
             command=["pytest", *config.invocation_params.args],
         )
         path = new_tape_path(settings.tape_dir, config.getoption("samanta_tape"))

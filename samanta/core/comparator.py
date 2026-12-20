@@ -7,11 +7,12 @@ Normalisation applied before comparing, and nothing else:
 
 * memory addresses (``0x7f...``) inside object ``repr`` strings, exception
   messages/arguments and warning messages are ignored;
-* ``produced_by`` links (tape-local call ids) are ignored;
+* ``produced_by`` / ``produced_path`` lineage links (tape-local) are ignored;
 * warnings are compared by category and message, not by file/line (which
   legitimately move between library versions);
 * side effects are compared by category, ignoring file reads (imports and
-  caches read files incidentally); only when both sides recorded them;
+  caches read files incidentally) and informational ``native`` (ctypes)
+  use; only when both sides recorded them;
 * unless ``strict`` is set, private attributes (names starting with ``_``) in
   recorded object state are ignored: they are implementation details (caches,
   internal representations) that change between versions without any change
@@ -77,7 +78,7 @@ def _diff(a: Any, b: Any, path: str, out: list[Difference], strict: bool) -> Non
         if a.get(TAG) == "object" and not strict:
             a, b = _public_view(a), _public_view(b)
         for key in sorted(set(a) | set(b)):
-            if key == "produced_by":
+            if key in ("produced_by", "produced_path"):
                 continue
             sub = f"{path}.{key}"
             if key not in a:
@@ -152,7 +153,7 @@ def _normalized(value: Any) -> Any:
 def diff_effects(expected: dict[str, Any] | None, actual: dict[str, Any] | None) -> list[Difference]:
     if not isinstance(expected, dict) or not isinstance(actual, dict):
         return []  # not captured on at least one side
-    ignore = {"file-read"}
+    ignore = {"file-read", "native"}
     before, after = sorted(set(expected) - ignore), sorted(set(actual) - ignore)
     return [Difference("effects", before, after)] if before != after else []
 
@@ -162,7 +163,24 @@ def diff_call(expected: dict[str, Any], actual: dict[str, Any], *, strict: bool 
     out = diff_outcomes(expected["outcome"], expected.get("warnings"), actual["outcome"], actual.get("warnings"), strict=strict)
     if "receiver_after" in expected and "receiver_after" in actual:
         _diff(expected["receiver_after"], actual["receiver_after"], "receiver_after", out, strict)
+    if isinstance(expected.get("stream"), dict) and isinstance(actual.get("stream"), dict):
+        out.extend(diff_streams(expected["stream"], actual["stream"], strict=strict))
     out.extend(diff_effects(expected.get("effects"), actual.get("effects")))
+    return out
+
+
+def diff_streams(expected: dict[str, Any], actual: dict[str, Any], *, strict: bool = False) -> list[Difference]:
+    """Differences between two recorded generator streams: items, item count and how they ended."""
+    out: list[Difference] = []
+    if expected.get("count") != actual.get("count"):
+        out.append(Difference("stream.count", expected.get("count"), actual.get("count")))
+    _diff(expected.get("items"), actual.get("items"), "stream.items", out, strict)
+    end_a, end_b = expected.get("end") or {}, actual.get("end") or {}
+    if end_a.get("status") in ("returned", "raised") or end_b.get("status") in ("returned", "raised"):
+        out.extend(
+            Difference(f"stream.end{d.path[len('outcome'):]}" if d.path.startswith("outcome") else f"stream.end.{d.path}", d.expected, d.actual)
+            for d in diff_outcomes(end_a, None, end_b, None, strict=strict)
+        )
     return out
 
 
@@ -211,7 +229,11 @@ class TapeComparison:
         return bool(self.changed or self.only_in_baseline or self.only_in_candidate)
 
     def to_dict(self) -> dict[str, Any]:
+        from samanta import __version__
+
         return {
+            "kind": "comparison",
+            "samanta_version": __version__,
             "baseline": self.baseline,
             "candidate": self.candidate,
             "package_changes": self.package_changes,

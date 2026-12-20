@@ -47,7 +47,9 @@ class CallHandler(Protocol):
 
     def before(self, original: Any, target: str, kind: str, owner: type | None, args: tuple[Any, ...], kwargs: dict[str, Any], caller: types.FrameType) -> Any: ...
 
-    def after(self, token: Any, value: Any, error: BaseException | None, capture: Any, duration: float) -> None: ...
+    def after(self, token: Any, value: Any, error: BaseException | None, capture: Any, duration: float) -> Any:
+        """Return the value handed back to the caller (``value``, or a recording proxy for generators)."""
+        ...
 
 # Dunder methods worth recording: construction and direct invocation.
 _RECORDED_DUNDERS = frozenset({"__init__", "__call__"})
@@ -351,7 +353,7 @@ def make_wrapper(original, target, kind, owner, target_module, current, is_suppr
                         value = original(*args, **kwargs)  # the library call, made from this frame
                     except BaseException as exc:
                         error = exc
-                handler.after(token, value, error, capture, perf_counter() - start)
+                value = handler.after(token, value, error, capture, perf_counter() - start)
                 if error is not None:
                     try:
                         raise error
@@ -369,22 +371,91 @@ async def run_async(handler, token, original, args, kwargs, perf_counter):
     except BaseException as exc:
         handler.after(token, None, exc, None, perf_counter() - start)
         raise
-    handler.after(token, value, None, None, perf_counter() - start)
-    return value
+    return handler.after(token, value, None, None, perf_counter() - start)
+
+
+# Generator proxies: forward next/send/throw/close to the library generator and
+# report each step to ``stream``. They live in this file so that warnings
+# raised inside the generator body keep pointing at the consuming code.
+def proxy_generator(gen, stream):
+    sent = None
+    thrown = None
+    while True:
+        stream.resume()
+        try:
+            if thrown is not None:
+                exc, thrown = thrown, None
+                value = gen.throw(exc)
+            else:
+                value = gen.send(sent)
+        except StopIteration as stop:
+            stream.finish("returned", stop.value)
+            return stop.value
+        except BaseException as exc:
+            stream.finish("raised", exc)
+            raise
+        stream.pause(value)
+        try:
+            sent = yield value
+        except GeneratorExit:
+            stream.closed()
+            gen.close()
+            raise
+        except BaseException as exc:
+            stream.interaction("throw", exc)
+            thrown = exc
+        else:
+            if sent is not None:
+                stream.interaction("send", sent)
+
+
+async def proxy_async_generator(agen, stream):
+    sent = None
+    thrown = None
+    while True:
+        stream.resume()
+        try:
+            if thrown is not None:
+                exc, thrown = thrown, None
+                value = await agen.athrow(exc)
+            else:
+                value = await agen.asend(sent)
+        except StopAsyncIteration:
+            stream.finish("returned", None)
+            return
+        except BaseException as exc:
+            stream.finish("raised", exc)
+            raise
+        stream.pause(value)
+        try:
+            sent = yield value
+        except GeneratorExit:
+            stream.closed()
+            await agen.aclose()
+            raise
+        except BaseException as exc:
+            stream.interaction("throw", exc)
+            thrown = exc
+        else:
+            if sent is not None:
+                stream.interaction("send", sent)
 '''
 
 
-def _load_trampoline() -> Callable[..., Any]:
+def _load_trampoline() -> dict[str, Any]:
     import linecache
 
     namespace: dict[str, Any] = {"__name__": "samanta._wrapper"}
     exec(compile(_TRAMPOLINE_SOURCE, TRAMPOLINE_FILENAME, "exec"), namespace)
     lines = _TRAMPOLINE_SOURCE.splitlines(keepends=True)
     linecache.cache[TRAMPOLINE_FILENAME] = (len(_TRAMPOLINE_SOURCE), None, lines, TRAMPOLINE_FILENAME)
-    return namespace["make_wrapper"]
+    return namespace
 
 
-_make_trampoline = _load_trampoline()
+_TRAMPOLINE = _load_trampoline()
+_make_trampoline = _TRAMPOLINE["make_wrapper"]
+proxy_generator: Callable[..., Any] = _TRAMPOLINE["proxy_generator"]
+proxy_async_generator: Callable[..., Any] = _TRAMPOLINE["proxy_async_generator"]
 
 
 def _make_wrapper(original: Callable[..., Any], target: str, kind: str, owner: type | None) -> Callable[..., Any]:
@@ -404,6 +475,41 @@ def _make_wrapper(original: Callable[..., Any], target: str, kind: str, owner: t
     if inspect.iscoroutinefunction(original) and hasattr(inspect, "markcoroutinefunction"):
         inspect.markcoroutinefunction(wrapper)  # Python 3.12+: keep iscoroutinefunction() truthful
     return wrapper
+
+
+_ATTRIBUTION_CHECK: list[str | None] = []
+
+
+def warning_attribution_problem() -> str | None:
+    """Check, once per process, that wrappers keep warning attribution intact.
+
+    The trampoline relies on a CPython implementation detail (see above). If
+    an interpreter stops skipping its frame, warnings raised by wrapped
+    library code with ``stacklevel=2`` would point at SAMANTA and be filtered
+    as if raised there. Returns a description of the problem, or ``None``.
+    """
+    if _ATTRIBUTION_CHECK:
+        return _ATTRIBUTION_CHECK[0]
+    import warnings
+
+    def library_function() -> None:
+        warnings.warn("samanta attribution probe", UserWarning, stacklevel=2)
+
+    wrapper = _make_wrapper(library_function, "samanta.probe:library_function", "function", None)
+    expected = warning_attribution_problem.__code__.co_filename
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        wrapper()  # this line is the "caller" the warning must point at
+    found = caught[0].filename if caught else None
+    problem = None
+    if found != expected:
+        problem = (
+            f"this interpreter ({sys.implementation.name} {sys.version.split()[0]}) attributes library warnings to "
+            f"{found!r} instead of the calling code; warnings filters keyed on the caller's module may behave "
+            "differently while recording"
+        )
+    _ATTRIBUTION_CHECK.append(problem)
+    return problem
 
 
 def _function_target(func: Callable[..., Any]) -> str:

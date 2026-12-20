@@ -183,17 +183,19 @@ def test_async_functions_are_recorded(make_recorder):
     call = only_call(recorder.tape, "fakelib.core:async_double")
     assert call["outcome"] == {"status": "returned", "value": 8}
     assert call["warnings"] is None
-    assert call["replay"]["replayable"] is False
+    assert call["async"] is True
+    assert call["replay"]["replayable"] is True  # since 0.2: replayed on a fresh event loop
 
 
-def test_generator_functions_are_recorded_but_not_replayable(make_recorder):
+def test_generator_functions_are_recorded_as_streams(make_recorder):
     with make_recorder() as recorder:
         import fakelib
 
         assert list(fakelib.count_up(3)) == [0, 1, 2]
     call = only_call(recorder.tape, "fakelib.core:count_up")
     assert call["outcome"]["value"]["class"] == "builtins.generator"
-    assert "generator" in call["replay"]["reason"]
+    assert call["stream"] == {"kind": "generator", "items": [0, 1, 2], "count": 3, "end": {"status": "returned", "value": None}}
+    assert call["replay"]["replayable"] is True  # since 0.2: replayed by consuming the same number of items
 
 
 def test_enum_and_namedtuple_values(make_recorder):

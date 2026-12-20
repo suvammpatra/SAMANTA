@@ -63,3 +63,16 @@ def test_instrumentation_removed_after_session(plugin_project):
     import fakelib
 
     assert "__samanta_original__" not in getattr(fakelib.add, "__dict__", {})
+
+
+def test_flag_honours_capture_effects_and_max_calls_settings(plugin_project):
+    # Regression (0.2 audit): --samanta-record ignored these two samanta.toml keys.
+    (plugin_project.path / "samanta.toml").write_text(
+        '[samanta]\npackages = ["fakelib"]\ncapture_effects = false\nmax_calls = 1\n', encoding="utf-8"
+    )
+    result = plugin_project.runpytest_inprocess("--samanta-record", "--samanta-tape", "cfg", "-p", "no:cacheprovider")
+    result.assert_outcomes(passed=2)
+    tape = json.loads((plugin_project.path / ".samanta" / "tapes" / "cfg.json").read_text(encoding="utf-8"))
+    assert tape["metadata"]["capture_effects"] is False
+    assert tape["metadata"]["max_calls"] == 1 and tape["metadata"]["dropped_calls"] == 1
+    assert len(tape["calls"]) == 1 and tape["calls"][0]["effects"] is None

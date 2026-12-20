@@ -81,7 +81,11 @@ class DependencyReport:
         return names
 
     def to_dict(self) -> dict[str, Any]:
+        from samanta import __version__
+
         return {
+            "kind": "dependencies",
+            "samanta_version": __version__,
             "project_dir": str(self.project_dir),
             "project_name": self.project_name,
             "sources": self.sources,

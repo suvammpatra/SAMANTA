@@ -384,9 +384,9 @@ def test_cli_replay_flags(cli_project, capsys):
     capsys.readouterr()
     assert main(["replay", "t", "--allow", "network", "--isolate", "--timeout", "30", "--json", "r.json"]) == 0
     out = capsys.readouterr().out
-    assert "isolated worker process" in out and "file-read, network" in out
+    assert "isolated worker process" in out and "file-read, native, network" in out
     data = json.loads((cli_project / "r.json").read_text())
-    assert data["isolated"] is True and data["allowed_effects"] == ["file-read", "network"]
+    assert data["isolated"] is True and data["allowed_effects"] == ["file-read", "native", "network"]
 
 
 @pytest.mark.parametrize(

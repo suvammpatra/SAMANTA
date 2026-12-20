@@ -14,14 +14,13 @@ typos surface immediately.
 from __future__ import annotations
 
 import os
-import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from samanta.core.recorder import DEFAULT_MAX_CALLS
-from samanta.core.serializer import DEFAULT_REDACT_KEYS, SerializerLimits
+from samanta.core.serializer import DEFAULT_REDACT_KEYS, LIMIT_CEILINGS, SerializerLimits, redact_patterns_problem
 
 CONFIG_FILE = "samanta.toml"
 DEFAULT_TAPE_DIR = ".samanta/tapes"
@@ -41,6 +40,10 @@ _KNOWN_KEYS = {
     "redact_values": bool,
     "redact_patterns": list,
     "call_repr": bool,
+    "analysis_exclude": list,
+    "index_url": str,
+    "find_links": str,
+    "cache_dir": str,
 }
 
 
@@ -59,6 +62,10 @@ class SamantaConfig:
     max_calls: int = DEFAULT_MAX_CALLS
     limits: SerializerLimits = field(default_factory=SerializerLimits)
     source: Path | None = None
+    analysis_exclude: list[str] = field(default_factory=list)  # surface / floor: relative-path globs to skip
+    index_url: str | None = None  # floor: PyPI-compatible index (HTTPS)
+    find_links: Path | None = None  # floor: local directory of wheels/sdists instead of an index
+    cache_dir: Path | None = None  # floor: API snapshot cache (default: the user cache directory)
 
 
 def find_project_dir(start: str | os.PathLike[str] | None = None) -> Path:
@@ -115,11 +122,13 @@ def _build(root: Path, table: dict[str, Any], source: Path | None) -> SamantaCon
             raise ConfigError(f"{where}: {key} must be a list of strings")
         if expected is int and value < 1:
             raise ConfigError(f"{where}: {key} must be at least 1")
-    for pattern in table.get("redact_patterns", []):
-        try:
-            re.compile(pattern)
-        except re.error as exc:
-            raise ConfigError(f"{where}: redact_patterns: invalid regular expression {pattern!r}: {exc}") from exc
+        if key in LIMIT_CEILINGS and value > LIMIT_CEILINGS[key]:
+            raise ConfigError(f"{where}: {key} must be at most {LIMIT_CEILINGS[key]}")
+    if "index_url" in table and not str(table["index_url"]).startswith("https://"):
+        raise ConfigError(f"{where}: index_url must be an https:// URL")
+    problem = redact_patterns_problem(table.get("redact_patterns", []))
+    if problem:
+        raise ConfigError(f"{where}: redact_patterns: {problem}")
 
     roots = [_resolve(root, item) for item in table.get("project_roots", ["."])]
     limits = SerializerLimits(
@@ -142,6 +151,10 @@ def _build(root: Path, table: dict[str, Any], source: Path | None) -> SamantaCon
         max_calls=table.get("max_calls", DEFAULT_MAX_CALLS),
         limits=limits,
         source=source,
+        analysis_exclude=list(table.get("analysis_exclude", [])),
+        index_url=table.get("index_url"),
+        find_links=_resolve(root, table["find_links"]) if "find_links" in table else None,
+        cache_dir=_resolve(root, table["cache_dir"]) if "cache_dir" in table else None,
     )
 
 
