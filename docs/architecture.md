@@ -8,11 +8,12 @@ its limits are. Every claim about behaviour here is backed by a test in
 
 ```
 samanta/
-  __init__.py              public API: record, Recorder, replay, compare, load_tape, Tape
+  __init__.py              public API (lazy): record, Recorder, replay, compare, load_tape, Tape,
+                           analyze_surface, analyze_floor
   __main__.py              python -m samanta
-  cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare)
+  cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare, surface, floor)
   config.py                samanta.toml / [tool.samanta] loading and validation
-  reporting.py             plain-text reports
+  reporting.py             text, JSON summaries and JUnit XML for every command
   core/
     instrumentation.py     import hook, attribute wrapping, caller-frame classification, wrapper trampoline
     recorder.py            Recorder: call records, tape construction
@@ -25,6 +26,10 @@ samanta/
     runner.py              run `python script.py` / `-m mod` / console scripts in-process
   analyzers/
     dependency.py          declared-dependency detection (pyproject, extras, groups, requirements)
+    api_index.py           static API index of a distribution (ast only): names, kinds, signatures, re-exports
+    api_surface.py         SURFACE: scope-aware analysis of the project's references to dependencies
+    releases.py            release listings (PyPI JSON API, local dirs), safe archive reading, SQLite cache
+    dependency_floor.py    FLOOR: requirements from SURFACE checked against historical snapshots
   storage/
     tape.py                tape file format, atomic save, lookup
     metadata.py            environment and package-version metadata
@@ -34,16 +39,21 @@ samanta/
 
 Deviations from the originally suggested layout, and why:
 
-* `analyzers/api_surface.py` and `analyzers/dependency_floor.py` do not exist
-  yet. FLOOR and SURFACE are not implemented, and empty modules would suggest
-  they are.
+* `analyzers/api_index.py` and `analyzers/releases.py` were added in 0.2.
+  SURFACE and FLOOR need the same answer, "does this name exist, and with
+  which signature?", for the installed version and for historical
+  releases. So one static index serves both, fed by different sources (the
+  installed `RECORD`, or an archive in memory).
 * `core/outcome.py` and `core/runner.py` were added: call execution (shared by
   record and replay) and in-process command execution are separate concerns.
 * `core/effects.py` and `core/isolation.py` were added in the hardening phase:
   side-effect policy and process isolation are independent of the replay
   algorithm and are tested separately.
 * `reporting.py` keeps all text formatting out of the engine modules.
-* No SQLite: tapes are single JSON files and nothing needs an index yet.
+* SQLite is used in exactly one place: FLOOR's cache of release listings and
+  parsed API snapshots (`releases.ApiCache`). That is persistent indexing
+  across runs, keyed by distribution, version and import roots. Tapes remain
+  single JSON files.
 
 ## Recording pipeline
 
@@ -272,6 +282,19 @@ object. Encoded object summaries carry `"produced_by": <call id>`. A method
 call is replayable only if its receiver, and every object argument, was
 produced by a replayable call.
 
+Objects found *inside* a result are tracked too: items of a returned
+`list`/`tuple`/`dict` (exact types only, not subclasses), objects held in
+attributes of a returned object (read statically, without calling
+properties), and items yielded by a recorded generator. Their summaries
+carry `"produced_path"`, the steps from the producing call's result to the
+object, e.g. `[["key", "users"], ["index", 2]]` or `[["item", 0]]`. At
+replay, `follow_path` walks the same steps through the live result. If a
+step is missing (the new version returns a shorter list, or a different
+type), the dependent call is skipped and the reason names the step.
+Properties are never evaluated to follow a path, and objects inside
+container subclasses are not tracked: neither can be revisited without
+running library code.
+
 At replay time, the objects returned by replaying producer calls are kept,
 and each consumer call verifies, before running, that the live object's
 encoded state equals the state recorded just before the original call. This
@@ -312,6 +335,25 @@ being checked.
 
 Any internal failure while replaying one call (malformed tape data, an
 encoder bug) becomes an **error** result for that call; the replay continues.
+
+**Generators and async.** A call that returns a generator is recorded with
+a `stream`. The wrapper hands the caller a proxy (defined in the trampoline
+source, so warnings and tracebacks stay faithful) that records each item,
+how the stream ended (returned, raised, closed early, still open), and
+whether `send()`/`throw()` were used. Replay consumes the same number of
+items, plus the final step if the recording reached the end, then closes
+the generator, and compares items and ending. `async def` calls are
+awaited on a fresh event loop created outside the effect monitor (event loop
+creation opens sockets on Windows); async generators are driven the same way.
+
+**Per-test replay.** `--context` selects calls by pytest node id (exact, or
+`fnmatch`). `select_contexts` then adds, transitively, the producer calls of
+every object those calls use, so method calls stay replayable.
+
+**Session guards.** The whole replay runs inside `ReplaySession.guarded()`.
+A background guard blocks disallowed effects in every other thread, and
+module imports done to resolve targets run under the guard. See
+[replay-safety.md](replay-safety.md).
 `KeyboardInterrupt` raised during replay stops it, unless the recording
 itself ended in `KeyboardInterrupt`.
 
@@ -321,7 +363,10 @@ itself ended in `KeyboardInterrupt`.
 The parent writes a private copy of the tape, sends the child a JSON job on
 stdin, and reads one JSON line per event from the child's original stdout;
 the child points its file descriptor 1 at stderr first, so library output
-cannot corrupt the channel. `--timeout` bounds each call: on expiry the child
+cannot corrupt the channel. Protocol lines also start with a random
+per-worker marker (128 bits, sent in the job), and the parent validates
+every event's order, call index and structure. Library output that
+imitates the protocol is not accepted as a result. `--timeout` bounds each call: on expiry the child
 is killed and the call reported as **timeout**; a child that dies mid-call
 gives **crashed** with its exit code and stderr tail. Either way a new child
 continues with the next call. Objects produced in the dead child are gone,
@@ -388,6 +433,49 @@ uncaught exception prints its traceback and gives exit code 1. In both cases
 the tape is still saved. Non-Python commands are rejected before anything
 is instrumented.
 
+## Dependency intelligence: SURFACE and FLOOR
+
+```
+project *.py ──ast──▶ api_surface._FileAnalysis ──▶ SurfaceReport
+                         │ names: pandas.DataFrame.merge (file:line, call shape)
+                         ▼
+installed dist ──RECORD──▶ api_index.ApiIndex ──resolve()──▶ found / missing / unknown, canonical, signature
+                                                         ▲
+PyPI JSON / --find-links ──▶ releases.ReleaseHistory ──▶ Snapshot (per release, cached in SQLite)
+                                                         │
+                            dependency_floor._FloorSearch ┘ binary search + direct checks ──▶ FloorReport
+```
+
+* **`api_index`** parses `.py`/`.pyi` sources with `ast`; stubs win. It
+  records functions (with parameters and overloads), classes (bases,
+  members, `self.x` attributes with their constructor or annotation type,
+  whether `__enter__` returns `self`), aliases (imports and assignments)
+  and `__all__`. `resolve("pkg.A.b")` follows re-exports, star imports and
+  base classes, with hop and depth limits. A module with `__getattr__`,
+  compiled modules and unknown bases give `unknown`, never `missing`.
+  Modules are parsed lazily for the installed version and eagerly for
+  snapshots.
+* **`api_surface`** walks each file with lexical scopes (module, class,
+  function; class bodies hidden from methods). It tracks value kinds:
+  module paths, instances of dependency classes, members, and *derived*
+  values of unknown type, which yield unresolved references.
+* **`releases`** never writes archives to disk. Snapshots store the module
+  layout and parsed symbol tables as zlib-compressed JSON. Snapshots are
+  invalidated by `SNAPSHOT_FORMAT` when the parser changes.
+* **`dependency_floor`** turns SURFACE's APIs into requirements (name plus
+  call shapes). It evaluates them per release, binary-searches the earliest
+  release where all hold, checks the boundary and the declared floor
+  directly, and maps the evidence to the five statuses. See
+  [floor.md](floor.md).
+
+The five capabilities share the configuration (`samanta.toml` /
+`[tool.samanta]`), dependency detection (`analyzers.dependency`),
+distribution and import-name mapping (`storage.metadata`), and reporting
+conventions. Every JSON document has `kind` and `samanta_version`. Exit
+code 1 means "differences / problems found", 2 a usage error, and 3 an
+internal error. SURFACE can read tapes (`--tape`), so the observed calls of
+RECORD and the static references meet in one report.
+
 ## Security notes
 
 * Tapes contain argument and return values. Redaction (by name and by value,
@@ -399,5 +487,9 @@ is instrumented.
   [replay-safety.md](replay-safety.md).
 * Loading a tape never executes code; it is validated structurally and
   malformed tapes are rejected with a reason. Replaying one does execute code.
+* SURFACE and FLOOR never import or execute analysed code: project files,
+  installed distributions and downloaded archives are only parsed with `ast`.
+  Downloads are HTTPS-only and digest-checked. See
+  [audit-0.2.md](audit-0.2.md).
 * `--tape NAME` accepts plain file names only (`[A-Za-z0-9_][A-Za-z0-9._-]*`),
   so a name cannot point outside the tape directory.

@@ -54,3 +54,9 @@ Gaps the audit identified that need more than a fix: native I/O, background
 threads and already-open handles are invisible to the side-effect guard; see
 [replay-safety.md](replay-safety.md). Linux and macOS have not executed the
 test suite yet; see the README's "Tested platforms".
+
+**Update (0.2):** background threads are now policed during replay; Linux
+and macOS run in CI. The second audit, with nine more security findings,
+is in [audit-0.2.md](audit-0.2.md). Finding 19 above (generators not
+replayable) was superseded: generators and async functions are now
+recorded with their items and replayed (see tape-format.md, `stream`).

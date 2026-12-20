@@ -3,7 +3,106 @@
 All notable changes to SAMANTA are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow PEP 440.
 
-## Unreleased
+## 0.2.0.dev0 (unreleased)
+
+SURFACE and FLOOR, completion of the recording and replay core, a second
+security audit, and cross-platform CI. Every defect, with its regression
+test: [docs/audit-0.2.md](docs/audit-0.2.md).
+
+### Added
+- **SURFACE** (`samanta surface`, `samanta.analyze_surface`): a static,
+  scope-aware map of the third-party APIs a project names. Covers imports,
+  aliases, attribute chains, constructors and method calls on instances
+  typed from constructors, annotations, `with`, return annotations and
+  `self.x`, as well as constant `getattr` / `importlib.import_module`. Each
+  API is checked against the installed version through a static index
+  (found / missing / unknown, re-exports followed, call signatures checked),
+  with file:line locations. Unresolved references are listed with reasons,
+  and the report includes coverage, undeclared imports, potentially unused
+  dependencies and unmapped imports. `--tape` merges recorded calls as
+  observed usage. Text and JSON output. [docs/surface.md](docs/surface.md)
+- **FLOOR** (`samanta floor`, `samanta.analyze_floor`): checks declared
+  minimum versions against the APIs used, including the keyword arguments
+  and positional counts of calls. Releases come from the PyPI JSON API
+  (HTTPS, SHA-256 verified, size-capped) or `--find-links`. Wheels and sdists
+  are read in memory and never extracted or executed. Parsed API snapshots
+  are cached in SQLite, and `--offline` works from the cache. A binary search
+  with direct boundary checks gives `VERIFIED`, `TOO_LOW`, `OVER_TIGHT`,
+  `PARTIALLY_ANALYZABLE` or `UNKNOWN`, each with evidence. Also included:
+  removal detection against newer releases, `--explain` (introduction
+  version of every API), `--strict`, and JSON output.
+  [docs/floor.md](docs/floor.md)
+- Shared static API index (`samanta.analyzers.api_index`) and release
+  sources/cache (`samanta.analyzers.releases`).
+- Generators and async generators: yielded items and how the stream ended
+  are recorded (`stream`) and replayed; `async def` functions are recorded
+  and replayed on a fresh event loop. Generators driven with
+  `send()`/`throw()` are recorded but not replayed.
+- Object reconstruction for method replay now covers objects returned inside
+  lists, tuples and dicts, objects held in attributes of returned objects,
+  and objects yielded by generators (`produced_path`). Changed result shapes
+  skip dependent calls with the reason.
+- Per-test replay: `samanta replay --context TEST_ID` (exact or glob; producer
+  calls are included automatically); `samanta report --context` and
+  `--list-contexts`.
+- JUnit XML: `samanta replay --junit FILE`, `samanta compare --junit FILE`.
+- `--format json` for `deps`, `report`, `replay`, `compare`, `surface`, `floor`.
+  Every JSON document carries `kind` and `samanta_version`. With
+  `--format json`, messages go to stderr.
+- Reports: call kinds in recording summaries, per-result notes in replay,
+  stream comparison in `compare`.
+- Side-effect category `native` (informational: `ctypes` use). The tape
+  records `threads_started`. A background guard polices other threads
+  during replay, and module imports during replay are guarded.
+- Warning-attribution self-check, stored in tapes as
+  `metadata.warning_attribution`.
+- Configuration: `analysis_exclude`, `index_url`, `find_links`, `cache_dir`;
+  `SAMANTA_CACHE_DIR`.
+- CI: dependency caching, pinned actions on Node 24, failed-test
+  annotations from JUnit, and a wheel built, installed and smoke-tested in
+  all 12 OS × Python jobs (`scripts/wheel_smoke.py`).
+- Docs: surface.md, floor.md, api-reference.md, limitations.md,
+  audit-0.2.md, SECURITY.md. Example: `examples/dependency_intelligence`.
+- `network` pytest marker. Real-PyPI tests run only with
+  `SAMANTA_NETWORK_TESTS=1`.
+
+### Fixed
+- CI flake on Linux: tests rewrote library sources within the same second
+  and CPython served stale bytecode (audit A1).
+- Python 3.11: threads started and joined inside a call were not counted
+  (audit A2).
+- Security (audit S1 to S10): a crafted tape could name a standard-library
+  module as its package and replay `nt:getpid`. The built-in `key=value`
+  redaction pattern was quadratic. Unsafe user and tape regular expressions
+  were accepted. Tape limits and nesting were unbounded. Import-time side
+  effects and library threads escaped the replay guard. Library output could
+  forge isolation protocol events. Full-string hashes of long strings could
+  fingerprint secrets. `ctypes` use was invisible. Warning attribution was
+  not self-checked.
+- `pytest --samanta-record` ignored `capture_effects` and `max_calls`.
+- `samanta deps --format json` had no `kind` / `samanta_version`.
+
+### Changed
+- Version 0.2.0.dev0. Tape format stays at version 1: all new fields are
+  optional.
+- Functions returning generators are now recorded as streams and replayed,
+  instead of being marked not replayable (supersedes audit-0.1 finding 19).
+- `samanta` imports its submodules lazily, so `samanta --version` and
+  `import samanta` are faster.
+
+### Test results
+Run locally before handing over (GitHub Actions has not run this code yet):
+
+- Windows 11, CPython 3.11.18, 3.12.16, 3.13.9 and 3.14.5: 414 passed and
+  1 skipped (the opt-in network test) on each.
+- Ubuntu under WSL, CPython 3.11, 3.12, 3.13 and 3.14 (uv-managed): 414
+  passed and 1 skipped on each. 3.13 was repeated 10 times with 0 failures.
+- Wheel and sdist build; installed-wheel smoke test (`scripts/wheel_smoke.py`)
+  passed on Windows with 3.11 and 3.13, and on Linux with 3.14.
+- Network test against the real PyPI (`-m network`): passed.
+- macOS: not run locally. CI covers it.
+
+## 0.1.0.dev0 hardening (pushed as commit 418ca04, not released)
 
 Hardening and validation phase. Details of every defect: docs/audit-0.1.md.
 

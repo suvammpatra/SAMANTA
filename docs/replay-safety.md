@@ -10,7 +10,7 @@ calls with side effects during replay unless you allow them, and blocks
 disallowed operations that a replayed call attempts anyway. The mechanism is
 CPython's audit hooks (PEP 578). It covers what CPython itself audits. It is
 a safety net for trusted tapes, **not a sandbox**: native code that does its
-own I/O, and threads the library starts, are outside its view.
+own I/O, and writes on handles opened earlier, are outside its view.
 
 ## Categories
 
@@ -22,6 +22,12 @@ own I/O, and threads the library starts, are outside its view.
 | `subprocess` | `subprocess.Popen`, `os.system`, `os.exec*`, `os.spawn*`, `os.posix_spawn`, `os.startfile`, `os.fork`, `os.kill`, ... | blocked |
 | `database` | `sqlite3.connect` | blocked |
 | `environment` | `os.putenv`, `os.unsetenv` (what `os.environ[...] = ...` triggers) | blocked |
+| `native` | `ctypes.dlopen`, `ctypes.dlsym`, `ctypes.call_function` (3.14), `ctypes.cdata`, `ctypes.string_at`, ... | allowed; informational only |
+
+`native` marks calls that load or call C code through `ctypes`. It is never
+blocked, because what the C code does is invisible anyway. It is recorded
+so that a tape shows where effects may be missing. C extension modules
+(compiled `.so`/`.pyd` imported normally) raise no such event.
 
 Events coming from the import system (writing `.pyc` files, reading module
 sources during a lazy import) are ignored: they are not the call's
@@ -62,8 +68,24 @@ Nested recorded calls (callbacks) count towards every enclosing call.
    compared behaviour when both sides have them.
 
 `--allow file-write --allow network` (or `--allow all`) widens the policy.
-File reads are always allowed by the CLI; through the Python API,
-`replay_tape(tape, allow=...)` takes the full set.
+File reads and `native` are always allowed by the CLI; through the Python
+API, `replay_tape(tape, allow=...)` takes the full set.
+
+Two more guards apply for the whole replay session:
+
+* **Imports.** Replay imports the module that defines each target. Module
+  code that writes files or opens sockets *at import time* runs under the
+  guard too. A blocked import-time effect makes the call `BLOCKED`, with a
+  reason naming the module. Effects that were blocked but caught by the
+  module are reported in the call's notes.
+* **Other threads.** A background guard polices every other thread of the
+  process: threads a replayed library starts (connection pools, telemetry,
+  background flushes) are blocked from disallowed operations too. The
+  replay notes say how many such attempts were blocked, and which threads
+  started during replay were still running at the end. Those threads are
+  no longer policed once replay returns.
+
+`--isolate` runs the same guards inside the child process.
 
 ## Evidence
 
@@ -117,12 +139,13 @@ These are real gaps, not theoretical ones:
   `os.write(fd, ...)`, `socket.send` / `sendall` on a socket connected
   before the call, `mmap` writes, a file object the library opened earlier.
   Effects show up only for the call that opened the handle.
-* **Other threads and processes.** Monitors are per thread. Effects of
-  threads or processes a library starts are not attributed to the call
-  during recording and **not blocked** during replay. A library that does
-  its I/O on a background thread (some HTTP clients, telemetry, connection
-  pools) escapes the guard.
-* **Async calls.** Not replayed at all; their effects are not recorded.
+* **Threads after replay, and other processes.** Threads are policed only
+  while replay runs; a thread that outlives it is reported, then
+  unguarded. Child processes are blocked from starting (`subprocess`
+  category). A process started anyway by native code is not policed.
+* **Async code** runs under the guard during replay, on a fresh event loop
+  per call. Its effects are not *recorded*, so a newly attempted effect is
+  reported as `BLOCKED` rather than `CHANGED`.
 * **Code that catches the guard's exception.** `SideEffectBlocked` is a
   `PermissionError`. A library that catches `OSError` and carries on will
   not perform the operation, but may return a fallback result; SAMANTA

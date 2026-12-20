@@ -1,9 +1,15 @@
 # SAMANTA
 
-**SAMANTA is a Python dependency intelligence toolkit.** It records how your code
-calls into third-party libraries, stores those interactions as plain JSON
-"tapes", replays them against whatever library versions are installed now,
-and tells you exactly which calls behave differently.
+**SAMANTA is a Python dependency intelligence toolkit.** It gives you five
+views of how your code uses third-party libraries:
+
+| | |
+| --- | --- |
+| **RECORD** | capture every call from your code into a library (arguments, results, exceptions, warnings, side effects) as a plain JSON "tape" |
+| **REPLAY** | re-run the recorded calls against the library versions installed now, and report which behave differently |
+| **COMPARE** | diff two recordings call by call |
+| **SURFACE** | list the library APIs your code names, statically, with file:line locations |
+| **FLOOR** | check that each declared minimum version (`requests>=2.0`) really provides those APIs, with evidence from the historical releases |
 
 Typical use: before upgrading a dependency, record your test suite once, upgrade,
 then `samanta replay` to see which of *your* calls into the library now return
@@ -29,11 +35,31 @@ Summary: 2 matched, 3 changed, 0 nondeterministic, 0 skipped
 
 (That output is from [`examples/version_drift`](examples/version_drift), shortened.)
 
-Local-first: no cloud service, no network calls, no API keys, no GPU. One
-runtime dependency (`packaging`).
+And for minimum versions:
 
-> **Status: pre-alpha (0.1.0.dev0).** RECORD, REPLAY and tape COMPARE work and
-> are tested. Not yet published to PyPI. The tape format may change before 1.0.
+```console
+$ samanta floor
+dependency  declared  declared floor  inferred floor  status   coverage
+----------  --------  --------------  --------------  -------  --------
+tinyhttp    >=1.0     1.0             2.0             TOO_LOW  83.3%
+
+tinyhttp: TOO_LOW - 3 used API(s) are missing or incompatible in 1.0 (...)
+  tinyhttp.Session.post (used at app.py:12)
+    introduced in 2.0: missing in 1.1 ('post' is not defined on tinyhttp.client.Session ...); present in 2.0
+  tinyhttp.get (used at app.py:7)
+    in the declared floor 1.0: signature (the call at app.py:7 does not fit: no parameter named 'timeout')
+```
+
+(That is from [`examples/dependency_intelligence`](examples/dependency_intelligence), shortened.)
+
+Local-first: no cloud service, no API keys, no GPU. One runtime dependency
+(`packaging`). Only `samanta floor` uses the network: it reads release
+metadata and files from PyPI (or your index), caches what it learns, and
+works offline from the cache or from a local directory of wheels.
+
+> **Status: pre-alpha (0.2.0.dev0).** All five capabilities work and are
+> tested, within the limits documented below. Not yet published to PyPI. The
+> tape format may change before 1.0.
 
 ## Installation
 
@@ -58,23 +84,29 @@ samanta report                        # what was recorded
 samanta replay                        # re-execute recorded calls, report differences
 samanta replay --isolate --timeout 30 # same, in a child process: crashes and hangs are reported, not fatal
 samanta compare tape-a tape-b         # compare two recordings call by call
+samanta surface                       # which third-party APIs the code names, and where
+samanta floor                         # are the declared minimum versions right?
 ```
 
-`samanta replay` and `samanta compare` exit with code **1** when they find
-differences, so they can gate CI. Exit code 2 means a usage or input error
-(bad option, unreadable tape) and 3 an internal SAMANTA error.
+`samanta replay`, `samanta compare` and `samanta floor` exit with code **1**
+when they find differences or a too-low floor, so they can gate CI. Exit code
+2 means a usage or input error (bad option, unreadable tape) and 3 an
+internal SAMANTA error. Every report is also available as JSON
+(`--format json`). Replay and compare can write JUnit XML (`--junit FILE`).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `samanta init [-p NAME]` | Create `samanta.toml`. Packages to record are detected from the installed runtime dependencies declared in `pyproject.toml` / `requirements*.txt`, or given with `-p`. |
-| `samanta deps [--json]` | Report declared dependencies (runtime, extras, dependency groups, requirements files): installed version, whether it satisfies the specifier, whether the marker applies, import names. |
+| `samanta deps [--format json]` | Report declared dependencies (runtime, extras, dependency groups, requirements files): installed version, whether it satisfies the specifier, whether the marker applies, import names. |
 | `samanta record [--tape NAME] [-p NAME] -- CMD...` | Run a Python command in-process and record every call from your code into the configured packages. `CMD` is `python script.py`, `python -m module`, `script.py`, or any installed console script such as `pytest`. The command's exit code is passed through. |
-| `samanta report [TAPE] [-v]` | Summarise a tape: calls per target, exceptions, warnings, replayability, instrumentation coverage, recording errors. |
+| `samanta report [TAPE] [--context TEST] [--list-contexts] [-v]` | Summarise a tape: calls per target, exceptions, warnings, side effects, replayability, instrumentation coverage, recording errors; per pytest test with `--context`. |
 | `samanta tapes` | List recorded tapes. |
-| `samanta replay [TAPE] [--include P] [--exclude P] [--allow CATEGORY] [--isolate] [--timeout S] [--check-determinism] [--strict] [--json FILE] [-v]` | Re-execute replayable calls against the installed libraries and compare outcomes. Calls whose recording shows side effects other than file reads are skipped unless allowed with `--allow`. |
-| `samanta compare BASELINE CANDIDATE [--strict] [--json FILE]` | Align two tapes by (target, arguments) and report changed, missing and new calls. |
+| `samanta replay [TAPE] [--context TEST] [--include P] [--exclude P] [--allow CATEGORY] [--isolate] [--timeout S] [--check-determinism] [--strict] [--json FILE] [--junit FILE] [-v]` | Re-execute replayable calls against the installed libraries and compare outcomes; `--context` replays one pytest test's calls. Calls whose recording shows side effects other than file reads are skipped unless allowed with `--allow`. |
+| `samanta compare BASELINE CANDIDATE [--strict] [--json FILE] [--junit FILE]` | Align two tapes by (target, arguments) and report changed, missing and new calls. |
+| `samanta surface [PATH] [--tape NAME] [--exclude GLOB] [--output FILE]` | Static map of the third-party APIs the code names: per dependency, each API with its status in the installed version, locations, unresolved references, coverage; undeclared and unused dependencies. [docs/surface.md](docs/surface.md) |
+| `samanta floor [-d DIST] [--explain DIST] [--strict] [--offline] [--find-links DIR]` | Check declared minimum versions against the APIs used: `VERIFIED`, `TOO_LOW`, `OVER_TIGHT`, `PARTIALLY_ANALYZABLE` or `UNKNOWN`, each with evidence. [docs/floor.md](docs/floor.md) |
 
 Full reference: [docs/cli.md](docs/cli.md). Configuration: [docs/configuration.md](docs/configuration.md).
 
@@ -87,7 +119,8 @@ pytest --samanta-record [--samanta-tape NAME] [--samanta-package NAME]
 ```
 
 Under either `samanta record -- pytest` or `--samanta-record`, each recorded
-call carries the node id of the test that made it.
+call carries the node id of the test that made it, so you can replay one
+test's interactions: `samanta replay --context "tests/test_api.py::test_login"`.
 
 ### Python API
 
@@ -103,9 +136,13 @@ tape.save("run.json")
 report = samanta.replay(samanta.load_tape("run.json"))
 print(report.has_differences)
 comparison = samanta.compare(tape_a, tape_b)
+
+surface = samanta.analyze_surface(".")        # SurfaceReport
+floor = samanta.analyze_floor(".")            # FloorReport (contacts the index unless offline/find_links)
 ```
 
-See [examples/programmatic_api.py](examples/programmatic_api.py).
+See [examples/programmatic_api.py](examples/programmatic_api.py) and
+[docs/api-reference.md](docs/api-reference.md).
 
 ## What gets recorded
 
@@ -118,10 +155,13 @@ For every call **from your project's code** into a configured package:
 * every warning raised during the call, including ones your filters hide.
   Warnings are still displayed exactly as they would be without SAMANTA;
 * the call's side effects, observed through Python audit hooks: file reads
-  and writes, network, subprocesses, SQLite databases, environment changes
-  (see [docs/replay-safety.md](docs/replay-safety.md));
+  and writes, network, subprocesses, SQLite databases, environment changes,
+  `ctypes` use (see [docs/replay-safety.md](docs/replay-safety.md));
 * for calls on objects: the object's state before and after the call, and
-  which earlier recorded call produced the object;
+  which earlier recorded call produced the object, including objects
+  returned inside lists, dicts or attributes;
+* for generators and async generators: every yielded item and how the
+  stream ended; for `async def` functions, the awaited result;
 * thread, duration, parent call (for callbacks), pytest test id;
 * whether the call can be replayed, and if not, why.
 
@@ -136,8 +176,9 @@ Secrets are redacted in two ways: arguments and dict keys *named* like secrets
 (`password`, `api_key`, `X-Auth-Token`, `auth`, ...) are stored as `redacted`,
 and secrets recognisable by their *value* (passwords in URLs, bearer tokens,
 AWS/GitHub/Slack/JWT-style keys, PEM private keys, `token=...` pairs) are
-masked inside every recorded string. Redaction is heuristic: review tapes
-before sharing them.
+masked inside every recorded string. The value patterns run in linear time.
+User-supplied patterns are checked for catastrophic backtracking. Redaction
+is still heuristic: review tapes before sharing them.
 
 Details: [docs/architecture.md](docs/architecture.md), [docs/tape-format.md](docs/tape-format.md).
 
@@ -148,16 +189,20 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/tape-format.md](doc
   guard blocks writes, network, subprocesses, databases and environment
   changes attempted during replay. The guard only sees what Python's audit
   hooks report: native code that does its own I/O (database drivers built on
-  C client libraries, libcurl, ...) is invisible to it. It is a safety net,
-  not a sandbox: only replay tapes you trust. Details and evidence:
-  [docs/replay-safety.md](docs/replay-safety.md).
-* **Replay covers functions, constructors, static methods, class methods and
+  C client libraries, libcurl, ...) and writes on already-open handles are
+  invisible to it. Threads a replayed library starts are policed while the
+  replay runs. It is a safety net, not a sandbox: only replay tapes you
+  trust. Details and evidence: [docs/replay-safety.md](docs/replay-safety.md).
+* **Replay covers functions, constructors, static methods, class methods,
+  async functions, generators** (iterated as far as the recording did) **and
   methods called on objects that a recorded call created** (e.g.
-  `v = Version("1.0"); v.is_prerelease`). Before replaying a method, SAMANTA
+  `v = Version("1.0"); v.is_prerelease`), returned inside a list or dict,
+  held in an attribute, or yielded. Before replaying a method, SAMANTA
   checks that the rebuilt object's state equals the state recorded just
   before the original call; if not, the call is skipped with the reason.
-  Methods on objects created outside recorded calls, async calls and
-  generators are recorded but not replayed.
+  Methods on objects created outside recorded calls or reached through
+  properties, and generators driven with `send()`/`throw()`, are recorded
+  but not replayed.
 * **What is instrumented:** public functions and public methods (plus
   `__init__` and `__call__`) of classes *defined in* the configured packages.
   Not instrumented: operator dunders (`<`, `+`, `[]`), properties, methods of
@@ -179,26 +224,39 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/tape-format.md](doc
   not attributed to the call.
 * Correct warning attribution relies on a CPython detail (frames whose file
   name contains `importlib` and `_bootstrap` are skipped by `stacklevel`).
-  It is verified by the test suite on CPython 3.11 to 3.14. Other
-  interpreters (PyPy) are untested.
+  It is verified by the test suite on CPython 3.11 to 3.14. A self-check
+  records in every tape whether it holds. Other interpreters (PyPy) and
+  free-threaded builds are untested.
+* **SURFACE is static analysis.** Uses it cannot type (results of
+  unannotated functions, computed names) are reported as *unresolved*,
+  never guessed. Merge a tape to add what actually ran.
+* **FLOOR checks API availability, not behaviour.** `OVER_TIGHT` means the
+  APIs exist in an older release, not that the older release behaves the
+  same. The binary search assumes APIs are not removed and re-added, and the
+  boundary releases are always checked directly. FLOOR never edits
+  `pyproject.toml`.
+
+All limitations in one place: [docs/limitations.md](docs/limitations.md).
 
 ## Tested platforms
 
-The full suite (unit, integration, CLI subprocess, pytest-plugin and example
-tests) passes on CPython 3.11, 3.12, 3.13 and 3.14 on **Windows 11**.
-A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the same suite on
-Linux, macOS and Windows for all four versions, but it has **not run yet**
-(the repository has not been pushed), so Linux and macOS are untested.
-Replay was also exercised by hand against real `packaging` 21.3, 22.0 and
-26.4 (see docs/architecture.md).
+The test suite (unit, integration, CLI subprocess, pytest-plugin, example,
+security, SURFACE and FLOOR tests) runs in GitHub Actions on **Ubuntu,
+macOS and Windows × CPython 3.11, 3.12, 3.13 and 3.14**. Each of the 12 jobs
+also builds the wheel, installs it into a clean environment and smoke-tests
+the installed CLI and pytest plugin. Results of the latest run are on the
+repository's Actions page. Before 0.2.0.dev0 was handed over, the suite
+passed locally on Windows 11 and Ubuntu (WSL) with all four Python versions
+(see the CHANGELOG for the exact results). macOS is covered by CI only. Real-library checks: replay against `packaging` 21.3, 22.0 and
+26.4, and FLOOR against the real PyPI history of `packaging`
+(`SAMANTA_NETWORK_TESTS=1 uv run pytest -m network`).
 
 ## Roadmap
 
-SAMANTA's long-term scope is five capabilities: **RECORD**, **REPLAY**,
-**COMPARE** (behavioural differences between versions), **FLOOR** (detect
-wrong minimum versions from actual API usage) and **SURFACE** (which
-third-party APIs a project really uses). The first three exist now. FLOOR and
-SURFACE are planned, not implemented. See [docs/roadmap.md](docs/roadmap.md).
+All five capabilities exist. Next: behavioural confirmation of floors
+(replay a tape against the inferred floor in a throwaway environment),
+compatibility matrices across versions, and `floor --fix`. See
+[docs/roadmap.md](docs/roadmap.md).
 
 ## Development
 
@@ -208,4 +266,5 @@ uv run pytest                # full test suite
 uv run ruff check .
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). License: MIT ([LICENSE](LICENSE)).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+License: MIT ([LICENSE](LICENSE)).

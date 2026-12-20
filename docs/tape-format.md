@@ -7,9 +7,25 @@ undecodable file names) survive. Strict JSON: no `NaN`/`Infinity` literals.
 whose `format_version` it does not support, and validates the structure
 (field types of every call, limits, regular expressions) before use; a
 malformed tape is rejected with the reason. Until 1.0 the version will be
-bumped on any incompatible change. Additions made in the hardening phase
-(`effects`, `receiver_after`, `produced_by`, new value fields) are optional
-fields, so version 1 readers of earlier tapes are unaffected.
+bumped on any incompatible change. The hardening phase added `effects`,
+`receiver_after`, `produced_by` and new value fields. Release 0.2 added
+`stream`, `async`, `threads_started`, `produced_path`,
+`warning_attribution`, the `native` effect category and `sha256_omitted`.
+All of these are optional fields, so tapes written before them still load,
+and readers that ignore unknown fields can read newer tapes.
+
+**Validation on load.** The format name and version are checked first.
+Then:
+
+* JSON nesting deeper than 256 levels is refused;
+* package names must be valid import names that are neither standard
+  library nor `samanta`;
+* `limits` must be within the ceilings listed in
+  [configuration.md](configuration.md);
+* `redact_patterns` must pass the regular-expression safety check;
+* every call's fields must have the right types.
+
+A tape that fails is rejected with the reason (`TapeFormatError`, exit code 2).
 
 ```json
 {
@@ -35,6 +51,7 @@ fields, so version 1 readers of earlier tapes are unaffected.
 | `capture_warnings` | whether warnings were captured |
 | `capture_effects` | whether side effects were captured |
 | `max_calls`, `dropped_calls` | the call limit, and how many calls were not recorded because of it |
+| `warning_attribution` | `"ok"`, or the reason the warning-attribution self-check failed on this interpreter (warnings may then point at SAMANTA's frames). When warnings are not captured the check is skipped and the value is `"ok"`. Absent in tapes older than 0.2. |
 
 ## instrumentation
 
@@ -71,7 +88,10 @@ Ordered by `id` (assigned when the call starts).
 | `replay` | `{"replayable": bool, "reason": str or null}` |
 | `outcome` | `{"status": "returned", "value": ...}`, `{"status": "raised", "exception": ...}`, `{"status": "incomplete"}` (still running when recording stopped), or `{"status": "unrecorded", "reason": ...}` |
 | `warnings` | `[{"category", "message", "filename", "lineno"}]`, or `null` when not captured |
-| `effects` | side effects observed during the call: `{category: {"count": n, "examples": [up to 3 short descriptions]}}` with categories `file-read`, `file-write`, `network`, `subprocess`, `database`, `environment`; `{}` when none; `null` when not captured (async calls, `capture_effects = false`) |
+| `effects` | side effects observed during the call: `{category: {"count": n, "examples": [up to 3 short descriptions]}}` with categories `file-read`, `file-write`, `network`, `subprocess`, `database`, `environment`, `native` (ctypes use; informational); `{}` when none; `null` when not captured (async calls, async generators, `capture_effects = false`). For a generator, effects while iterating are added to the call's. |
+| `async` | `true` for calls of `async def` functions (the awaited result is the outcome); absent otherwise |
+| `threads_started` | number of threads the call started (their effects are not attributed); absent when 0 |
+| `stream` | for calls that returned a generator or async generator: `{"kind": "generator" or "async-generator", "count": n, "items": [encoded items, up to max_items], "items_truncated"?: true, "end": ..., "interactions"?: ["send", "throw", ...]}`. `end` is `{"status": "returned", "value"}`, `{"status": "raised", "exception"}`, `{"status": "closed"}` (the caller stopped early), `{"status": "open"}` (still running when recording stopped) or `{"status": "unrecorded", "reason"}`. Replay consumes the same number of items and compares items and end. Streams with `interactions` are not replayed. |
 | `duration_ms` | wall-clock duration |
 
 For constructors, `outcome.value` is the instance after `__init__` returned.
@@ -87,7 +107,7 @@ with a `"$type"` tag:
 | --- | --- | --- |
 | `int` | `hex`: integers too large for decimal conversion (over ~12 000 bits) | yes |
 | `float` | `value`: `"nan"`, `"inf"`, `"-inf"` | yes |
-| `str` | `redacted: true` and `value` (secrets masked), and/or `truncated`, `length`, `prefix`, `sha256` (no hash when redacted) | no |
+| `str` | `redacted: true` and `value` (secrets masked), and/or `truncated`, `length`, `prefix` (scrubbed), `sha256`. The hash of the full value is stored only when the whole string (up to 200 000 characters) was scanned and contains nothing secret-looking. Otherwise there is no hash, and `redacted: true` or `sha256_omitted` gives the reason. | no |
 | `bytes`, `bytearray` | `base64`, or `truncated`, `length`, `sha256` | yes unless truncated |
 | `complex` | `real`, `imag` | yes |
 | `tuple`, `list`, `set`, `frozenset` | `items`; optional `class` (subclass, e.g. namedtuple), `fields`, `truncated`, `length`; sets larger than `max_items` have `items: []` and `items_omitted: true` (sorting them would be costly and arbitrary) | yes unless subclass or truncated |
@@ -100,7 +120,7 @@ with a `"$type"` tag:
 | `ref` | `kind` (`class`/`function`), `name` (`module:qualname`) | yes if module imported and name addressable |
 | `module` | `name` | yes if imported |
 | `exception` | `class`, `message`, `args` | no |
-| `object` | `class`, `repr` or `repr_error` (absent when `call_repr = false`), optional `state`, `state_error`, `state_truncated`, `encode_error` (encoding the value failed), `produced_by` (id of the recorded call that returned or constructed this object) | only through `produced_by` at replay (see architecture.md, *Object lineage*) |
+| `object` | `class`, `repr` or `repr_error` (absent when `call_repr = false`), optional `state`, `state_error`, `state_truncated`, `encode_error` (encoding the value failed), `produced_by` (id of the recorded call that returned, constructed or yielded this object) and `produced_path` (where in that call's result it was found: a list of steps `["index", i]`, `["key", k]`, `["attr", name]`, `["item", i]` for the i-th yielded item; absent when it is the result itself) | only through `produced_by`/`produced_path` at replay (see architecture.md, *Object lineage*) |
 | `redacted` | (none) | no |
 | `cycle` | `class` | no |
 | `truncated` | `reason` (`max_depth`), `class` | no |
