@@ -1,0 +1,220 @@
+{
+  "case": "security",
+  "description": "Vulnerabilities each project's own changelog says a release fixed. A version is labelled 'affected' when the changelog says it is (an explicit range), or when it is the release immediately before the fixing release; 'not-affected' for the fixing release itself, and for a version the changelog's explicit range excludes. Labels come from the changelogs, not from OSV, so the benchmark measures OSV + SAMANTA against the vendors.",
+  "matching": "an item is found when SAMANTA reports, for that distribution and version, a vulnerability whose fixed versions include fixed_in",
+  "sdists": {
+    "requests-2.32.4.tar.gz": "27d0316682c8a298",
+    "idna-3.7.tar.gz": "028ff3aadf0609c1",
+    "urllib3-2.5.0.tar.gz": "3fc47733c7e419d4"
+  },
+  "items": [
+    {
+      "id": "requests-2.30.0-fixed-2.31.0",
+      "distribution": "requests",
+      "version": "2.30.0",
+      "fixed_in": "2.31.0",
+      "label": "affected",
+      "reference": "CVE-2023-32681",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "Versions of Requests between v2\\.3\\.0 and v2\\.30\\.0 are vulnerable"
+      }
+    },
+    {
+      "id": "requests-2.3.0-fixed-2.31.0",
+      "distribution": "requests",
+      "version": "2.3.0",
+      "fixed_in": "2.31.0",
+      "label": "affected",
+      "reference": "CVE-2023-32681",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "Versions of Requests between v2\\.3\\.0 and v2\\.30\\.0 are vulnerable"
+      }
+    },
+    {
+      "id": "requests-2.2.1-fixed-2.31.0",
+      "distribution": "requests",
+      "version": "2.2.1",
+      "fixed_in": "2.31.0",
+      "label": "not-affected",
+      "reference": "CVE-2023-32681",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "Versions of Requests between v2\\.3\\.0 and v2\\.30\\.0 are vulnerable"
+      }
+    },
+    {
+      "id": "requests-2.31.0-fixed-2.31.0",
+      "distribution": "requests",
+      "version": "2.31.0",
+      "fixed_in": "2.31.0",
+      "label": "not-affected",
+      "reference": "CVE-2023-32681",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "Versions of Requests between v2\\.3\\.0 and v2\\.30\\.0 are vulnerable"
+      }
+    },
+    {
+      "id": "requests-2.31.0-fixed-2.32.0",
+      "distribution": "requests",
+      "version": "2.31.0",
+      "fixed_in": "2.32.0",
+      "label": "affected",
+      "reference": "GHSA-9wx4-h78v-vm56",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "2\\.32\\.0 \\(2024-05-20\\)\\n-+\\n\\n\\*\\*Security\\*\\*\\n- Fixed an issue where setting `verify=False`[\\s\\S]{0,300}GHSA-9wx4-h78v-vm56"
+      }
+    },
+    {
+      "id": "requests-2.32.0-fixed-2.32.0",
+      "distribution": "requests",
+      "version": "2.32.0",
+      "fixed_in": "2.32.0",
+      "label": "not-affected",
+      "reference": "GHSA-9wx4-h78v-vm56",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "2\\.32\\.0 \\(2024-05-20\\)\\n-+\\n\\n\\*\\*Security\\*\\*\\n- Fixed an issue where setting `verify=False`[\\s\\S]{0,300}GHSA-9wx4-h78v-vm56"
+      }
+    },
+    {
+      "id": "requests-2.32.3-fixed-2.32.4",
+      "distribution": "requests",
+      "version": "2.32.3",
+      "fixed_in": "2.32.4",
+      "label": "affected",
+      "reference": "CVE-2024-47081",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "2\\.32\\.4 \\(2025-06-10\\)\\n-+\\n\\n\\*\\*Security\\*\\*\\n- CVE-2024-47081 Fixed an issue"
+      }
+    },
+    {
+      "id": "requests-2.32.4-fixed-2.32.4",
+      "distribution": "requests",
+      "version": "2.32.4",
+      "fixed_in": "2.32.4",
+      "label": "not-affected",
+      "reference": "CVE-2024-47081",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "2\\.32\\.4 \\(2025-06-10\\)\\n-+\\n\\n\\*\\*Security\\*\\*\\n- CVE-2024-47081 Fixed an issue"
+      }
+    },
+    {
+      "id": "requests-2.19.1-fixed-2.20.0",
+      "distribution": "requests",
+      "version": "2.19.1",
+      "fixed_in": "2.20.0",
+      "label": "affected",
+      "reference": "CVE-2018-18074",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "2\\.20\\.0 \\(2018-10-18\\)[\\s\\S]{0,400}\\(CVE-2018-18074\\)"
+      }
+    },
+    {
+      "id": "requests-2.20.0-fixed-2.20.0",
+      "distribution": "requests",
+      "version": "2.20.0",
+      "fixed_in": "2.20.0",
+      "label": "not-affected",
+      "reference": "CVE-2018-18074",
+      "evidence": {
+        "sdist": "requests-2.32.4.tar.gz",
+        "member": "requests-2.32.4/HISTORY.md",
+        "pattern": "2\\.20\\.0 \\(2018-10-18\\)[\\s\\S]{0,400}\\(CVE-2018-18074\\)"
+      }
+    },
+    {
+      "id": "idna-3.6-fixed-3.7",
+      "distribution": "idna",
+      "version": "3.6",
+      "fixed_in": "3.7",
+      "label": "affected",
+      "reference": "CVE-2024-3651",
+      "evidence": {
+        "sdist": "idna-3.7.tar.gz",
+        "member": "idna-3.7/HISTORY.rst",
+        "pattern": "3\\.7 \\(2024-04-11\\)\\n\\++\\n\\n- Fix issue where specially crafted inputs to encode\\(\\) could\\n  take exceptionally long amount of time to process\\. \\[CVE-2024-3651\\]"
+      }
+    },
+    {
+      "id": "idna-3.7-fixed-3.7",
+      "distribution": "idna",
+      "version": "3.7",
+      "fixed_in": "3.7",
+      "label": "not-affected",
+      "reference": "CVE-2024-3651",
+      "evidence": {
+        "sdist": "idna-3.7.tar.gz",
+        "member": "idna-3.7/HISTORY.rst",
+        "pattern": "3\\.7 \\(2024-04-11\\)\\n\\++\\n\\n- Fix issue where specially crafted inputs to encode\\(\\) could\\n  take exceptionally long amount of time to process\\. \\[CVE-2024-3651\\]"
+      }
+    },
+    {
+      "id": "urllib3-2.4.0-fixed-2.5.0",
+      "distribution": "urllib3",
+      "version": "2.4.0",
+      "fixed_in": "2.5.0",
+      "label": "affected",
+      "reference": "urllib3 2.5.0 changelog: PoolManager redirect limit",
+      "evidence": {
+        "sdist": "urllib3-2.5.0.tar.gz",
+        "member": "urllib3-2.5.0/CHANGES.rst",
+        "pattern": "2\\.5\\.0 \\(2025-06-18\\)[\\s\\S]{0,600}- Fixed a security issue where restricting the maximum number of followed\\n  redirects at the ``urllib3\\.PoolManager`` level"
+      }
+    },
+    {
+      "id": "urllib3-2.5.0-fixed-2.5.0",
+      "distribution": "urllib3",
+      "version": "2.5.0",
+      "fixed_in": "2.5.0",
+      "label": "not-affected",
+      "reference": "urllib3 2.5.0 changelog: PoolManager redirect limit",
+      "evidence": {
+        "sdist": "urllib3-2.5.0.tar.gz",
+        "member": "urllib3-2.5.0/CHANGES.rst",
+        "pattern": "2\\.5\\.0 \\(2025-06-18\\)[\\s\\S]{0,600}- Fixed a security issue where restricting the maximum number of followed\\n  redirects at the ``urllib3\\.PoolManager`` level"
+      }
+    },
+    {
+      "id": "urllib3-1.24.2-fixed-1.24.3",
+      "distribution": "urllib3",
+      "version": "1.24.2",
+      "fixed_in": "1.24.3",
+      "label": "affected",
+      "reference": "CVE-2019-9740",
+      "evidence": {
+        "sdist": "urllib3-2.5.0.tar.gz",
+        "member": "urllib3-2.5.0/CHANGES.rst",
+        "pattern": "1\\.24\\.3 \\(2019-05-01\\)\\n=+\\n\\n\\* Apply fix for CVE-2019-9740\\."
+      }
+    },
+    {
+      "id": "urllib3-1.24.3-fixed-1.24.3",
+      "distribution": "urllib3",
+      "version": "1.24.3",
+      "fixed_in": "1.24.3",
+      "label": "not-affected",
+      "reference": "CVE-2019-9740",
+      "evidence": {
+        "sdist": "urllib3-2.5.0.tar.gz",
+        "member": "urllib3-2.5.0/CHANGES.rst",
+        "pattern": "1\\.24\\.3 \\(2019-05-01\\)\\n=+\\n\\n\\* Apply fix for CVE-2019-9740\\."
+      }
+    }
+  ]
+}

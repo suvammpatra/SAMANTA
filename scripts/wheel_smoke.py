@@ -6,10 +6,13 @@ installed:  <env-python> -I scripts/wheel_smoke.py <repo-root>
 Checks, against the *installed* package: import location, console script,
 record / report / replay / replay --isolate / compare / surface / floor on the
 basic example, break on two local wheels, graph / coverage / agent (inspect,
-findings, show, schema, structured errors), and the pytest plugin (``pytest --samanta-record``) plus
+findings, show, schema, structured errors), the 2.0 upgrade engines (security
+from an imported OSV file, upgrade / risk / fix plans, agent risk and security,
+an MCP stdio exchange), and the pytest plugin (``pytest --samanta-record``) plus
 per-test replay (``--context``) on the pytest example. ``floor`` reads a local,
-empty release directory and ``break`` two wheels written here, so the smoke
-test never contacts PyPI.
+empty release directory, ``break``/``upgrade``/``risk`` two wheels written here
+and ``security`` a local advisory file, so the smoke test never contacts PyPI
+or OSV.
 Exits non-zero with a message on the first failure.
 """
 
@@ -44,6 +47,71 @@ def write_wheel(directory: Path, name: str, version: str, source: str) -> None:
         archive.writestr(f"{info}/METADATA", f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
         archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
         archive.writestr(f"{info}/RECORD", "")
+
+
+def upgrade_engines(samanta_cmd: list[str], work: Path, wheels: Path) -> None:
+    """SECURITY, upgrade, RISK, AUTO-FIX (plan only), the agent queries and MCP, offline."""
+    project = work / "upgrade"
+    project.mkdir()
+    (project / "app.py").write_text("import smokekit\nimport packaging.version\nsmokekit.old(1)\npackaging.version.parse('1')\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text('[project]\nname = "smoke"\nversion = "0"\ndependencies = ["smokekit>=1.0,<2", "packaging>=20.0"]\n',
+                                            encoding="utf-8")
+    osv = work / "osv.json"
+    osv.write_text(json.dumps([{"id": "SMOKE-2000-1", "summary": "synthetic advisory", "affected": [{
+        "package": {"ecosystem": "PyPI", "name": "packaging"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "99.0"}]}],
+        "ecosystem_specific": {"affected_functions": ["packaging.version.parse"]}}]}]), encoding="utf-8")
+    cache = ["--cache-dir", str(work / "cache")]
+    pyproject = (project / "pyproject.toml").read_bytes()
+
+    out = run([*samanta_cmd, "security", "--import-advisories", str(osv), "--offline", *cache, "--format", "json"], project, expect=1).stdout
+    found = [(f["code"], f["data"]["exposure"], f["data"]["remediation"]) for f in json.loads(out)["findings"]]
+    if found != [("vulnerable-dependency", "api-referenced", {"action": "upgrade", "to": ">=99.0"})]:
+        raise SystemExit(f"FAILED: unexpected security findings {found}")
+
+    release = ["--from", "1.0", "--to", "2.0", "--find-links", str(wheels), "--offline", *cache, "--no-security", "--format", "json"]
+    plan = json.loads(run([*samanta_cmd, "upgrade", "smokekit", *release], project).stdout)
+    risk = json.loads(run([*samanta_cmd, "risk", "smokekit", *release], project).stdout)["dependencies"][0]
+    if (plan["risk"]["band"], plan["risk"]["score"]) != (risk["band"], risk["score"]) or risk["band"] != "MEDIUM":
+        raise SystemExit(f"FAILED: upgrade and risk disagree: {plan['risk']['explanation']} / {risk['explanation']}")
+    fixes = [f["title"] for f in plan["fix_plan"]["fixes"]]
+    if fixes != ["pyproject.toml [project.dependencies]: smokekit>=1.0,<2 -> smokekit>=1.0,<3"] or not plan["fix_plan"]["manual"]:
+        raise SystemExit(f"FAILED: unexpected fix plan {plan['fix_plan']}")
+    plan = json.loads(run([*samanta_cmd, "fix", "--security", "--import-advisories", str(osv), "--offline", *cache, "--format", "json"], project).stdout)
+    if [f["title"] for f in plan["fixes"]] != ["pyproject.toml [project.dependencies]: packaging>=20.0 -> packaging>=99.0"]:
+        raise SystemExit(f"FAILED: unexpected security fix plan {plan['fixes']}")
+    if (project / "pyproject.toml").read_bytes() != pyproject:
+        raise SystemExit("FAILED: planning a fix changed pyproject.toml")
+    run([*samanta_cmd, "fix", "--apply", plan["id"]], project, expect=2)  # no --yes and no terminal: refused
+    if (project / "pyproject.toml").read_bytes() != pyproject:
+        raise SystemExit("FAILED: an unconfirmed fix changed pyproject.toml")
+
+    run([*samanta_cmd, "agent", "inspect", "--break", "smokekit@1.0..2.0", "--find-links", str(wheels), *cache, "--no-tapes",
+         "--security", "--import-advisories", str(osv), "--quiet"], project)
+    agent = json.loads(run([*samanta_cmd, "agent", "risk", "smokekit"], project).stdout)["dependency"]
+    if agent["score"] != risk["score"]:
+        raise SystemExit(f"FAILED: agent risk {agent['explanation']} differs from samanta risk {risk['explanation']}")
+    security = json.loads(run([*samanta_cmd, "agent", "security"], project).stdout)
+    if security["summary"]["vulnerabilities"] != 1:
+        raise SystemExit(f"FAILED: unexpected agent security summary {security['summary']}")
+
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "samanta_risk", "arguments": {"dependency": "smokekit"}}},
+    ]
+    stdin = "".join(json.dumps(r) + "\n" for r in requests)
+    print("$", *samanta_cmd, "mcp", "(4 requests)", flush=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTEST_ADDOPTS")}
+    result = subprocess.run([*samanta_cmd, "mcp"], cwd=project, env=env, input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    if result.returncode != 0 or [r["id"] for r in replies] != [1, 2, 3]:
+        raise SystemExit(f"FAILED: unexpected MCP exchange (exit {result.returncode}): {result.stdout} {result.stderr}")
+    tools = {t["name"] for t in replies[1]["result"]["tools"]}
+    called = replies[2]["result"]
+    if "samanta_inspect" in tools or "samanta_risk" not in tools or called["isError"] or called["structuredContent"]["dependency"]["score"] != risk["score"]:
+        raise SystemExit(f"FAILED: unexpected MCP tools or result: {sorted(tools)} {called}")
 
 
 def main() -> int:
@@ -124,6 +192,8 @@ def main() -> int:
         schema = json.loads(run([*samanta_cmd, "agent", "schema", "agent-findings"], breaking).stdout)
         if schema.get("type") != "object":
             raise SystemExit(f"FAILED: agent schema is not a JSON Schema object: {sorted(schema)}")
+
+        upgrade_engines(samanta_cmd, work, wheels)
 
         tests = work / "pytest_recording"
         shutil.copytree(repo / "examples" / "pytest_recording", tests, ignore=shutil.ignore_patterns(".samanta", "__pycache__"))

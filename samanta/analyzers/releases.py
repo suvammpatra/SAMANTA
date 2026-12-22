@@ -64,7 +64,28 @@ MAX_COMPRESSION_RATIO = 200
 MAX_LISTING_BYTES = 50_000_000
 LISTING_TTL_SECONDS = 24 * 3600
 HTTP_TIMEOUT = 60
-SNAPSHOT_FORMAT = 3  # bump when the parser's output changes, to invalidate cached snapshots (2: defaults, deprecations; 3: Callable returns)
+SNAPSHOT_FORMAT = 4  # bump when the parser's output changes, to invalidate cached snapshots (2: defaults, deprecations; 3: Callable returns;
+#                      4: Requires-Dist / Requires-Python from the archive's metadata)
+MAX_METADATA_BYTES = 2_000_000
+READ_CHUNK = 1 << 20
+
+
+def read_limited(handle: Any, limit: int) -> bytes:
+    """Read until EOF or until more than ``limit`` bytes (at most ``limit + 1``), in chunks.
+
+    ``handle.read(limit + 1)`` returns the same, but files, buffered archive
+    members and HTTP responses allocate a buffer of the requested size up
+    front: 200 MB per download at the download limit, whatever the real size.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    while total <= limit:
+        chunk = handle.read(min(READ_CHUNK, limit + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
 SKIPPED_DIRECTORIES = frozenset({"tests", "__pycache__"})
 
 
@@ -84,6 +105,7 @@ class ReleaseFile:
     size: int | None
     yanked: bool = False
     requires_python: str | None = None
+    upload_time: str | None = None  # ISO 8601, from the index (None for local directories)
 
     @property
     def is_wheel(self) -> bool:
@@ -96,7 +118,7 @@ class ReleaseFile:
     def to_dict(self) -> dict[str, Any]:
         return {
             "filename": self.filename, "url": self.url, "sha256": self.sha256, "size": self.size,
-            "yanked": self.yanked, "requires_python": self.requires_python,
+            "yanked": self.yanked, "requires_python": self.requires_python, "upload_time": self.upload_time,
         }
 
     @classmethod
@@ -104,6 +126,7 @@ class ReleaseFile:
         return cls(
             str(data["filename"]), str(data["url"]), data.get("sha256"), data.get("size"),
             bool(data.get("yanked")), data.get("requires_python"),
+            data["upload_time"] if isinstance(data.get("upload_time"), str) else None,
         )
 
 
@@ -115,6 +138,20 @@ class Release:
     @property
     def yanked(self) -> bool:
         return bool(self.files) and all(f.yanked for f in self.files)
+
+    @property
+    def uploaded(self) -> str | None:
+        """When the first file of this release was uploaded (ISO 8601), if the index says."""
+        times = sorted(f.upload_time for f in self.files if f.upload_time)
+        return times[0] if times else None
+
+    @property
+    def requires_python(self) -> str | None:
+        """The ``Requires-Python`` the index publishes for this release (first non-empty value of its files)."""
+        for file in self.files:
+            if file.requires_python:
+                return file.requires_python
+        return None
 
     def best_file(self) -> ReleaseFile | None:
         """One file to read the sources from: a pure wheel, any wheel, then an sdist."""
@@ -167,7 +204,7 @@ def _https_fetch(url: str, limit: int) -> bytes:
             length = response.headers.get("Content-Length")
             if length is not None and length.isdigit() and int(length) > limit:
                 raise ReleaseError(f"{url} is {int(length)} bytes, more than the {limit}-byte limit")
-            data = response.read(limit + 1)
+            data = read_limited(response, limit)
     except urllib.error.HTTPError as exc:
         raise ReleaseError(f"{url}: HTTP {exc.code} {exc.reason}") from exc
     except (urllib.error.URLError, OSError) as exc:
@@ -231,7 +268,9 @@ def parse_pypi_json(document: Any, where: str) -> list[Release]:
             sha256 = digests.get("sha256") if isinstance(digests.get("sha256"), str) else None
             size = item.get("size") if isinstance(item.get("size"), int) else None
             requires = item.get("requires_python") if isinstance(item.get("requires_python"), str) else None
-            release.files.append(ReleaseFile(item["filename"], item["url"], sha256, size, bool(item.get("yanked")), requires))
+            uploaded = item.get("upload_time_iso_8601") or item.get("upload_time")
+            release.files.append(ReleaseFile(item["filename"], item["url"], sha256, size, bool(item.get("yanked")), requires,
+                                             uploaded if isinstance(uploaded, str) else None))
         if release.files:
             releases.append(release)
     return sorted_releases(releases)
@@ -301,6 +340,9 @@ class Snapshot:
     opaque: set[str]
     infos: dict[str, ModuleInfo]
     problems: list[str] = field(default_factory=list)
+    # From the archive's METADATA (wheel) or PKG-INFO (sdist); None when the archive does not declare it statically.
+    requires_dist: list[str] | None = None
+    requires_python: str | None = None
 
     def index(self) -> ApiIndex:
         def unavailable(path: str) -> bytes:
@@ -321,6 +363,8 @@ class Snapshot:
             "opaque": sorted(self.opaque),
             "infos": {name: info.to_dict() for name, info in self.infos.items()},
             "problems": self.problems,
+            "requires_dist": self.requires_dist,
+            "requires_python": self.requires_python,
         }
 
     @classmethod
@@ -336,6 +380,8 @@ class Snapshot:
             opaque=set(data["opaque"]),
             infos={name: ModuleInfo.from_dict(info) for name, info in data["infos"].items()},
             problems=list(data.get("problems", [])),
+            requires_dist=[str(r) for r in data["requires_dist"]] if isinstance(data.get("requires_dist"), list) else None,
+            requires_python=data["requires_python"] if isinstance(data.get("requires_python"), str) else None,
         )
 
 
@@ -351,6 +397,8 @@ def _archive_members(filename: str, data: bytes) -> tuple[dict[str, bytes], set[
         parts = normalized.split("/")
         if normalized.startswith("/") or ".." in parts or any(":" in part for part in parts):
             return None
+        if _is_metadata(normalized):
+            return normalized
         if not normalized.endswith((".py", ".pyi", ".so", ".pyd")):
             return None
         return normalized
@@ -373,7 +421,7 @@ def _archive_members(filename: str, data: bytes) -> tuple[dict[str, bytes], set[
                 if path.endswith((".so", ".pyd")):
                     compiled.add(path)
                     continue
-                if info.file_size > MAX_SOURCE_BYTES:
+                if info.file_size > (MAX_METADATA_BYTES if _is_metadata(path) else MAX_SOURCE_BYTES):
                     problems.append(f"{path}: {info.file_size} bytes, over the per-file limit; not read")
                     continue
                 if info.compress_size and info.file_size > 1_000_000 and info.file_size / info.compress_size > MAX_COMPRESSION_RATIO:
@@ -383,7 +431,7 @@ def _archive_members(filename: str, data: bytes) -> tuple[dict[str, bytes], set[
                     raise ReleaseError(f"{filename}: more than {MAX_TOTAL_UNCOMPRESSED} bytes of sources")
                 try:
                     with archive.open(info) as handle:
-                        content = handle.read(MAX_SOURCE_BYTES + 1)
+                        content = read_limited(handle, MAX_SOURCE_BYTES)
                 except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, RuntimeError) as exc:
                     problems.append(f"{path}: could not be read ({exc})")
                     continue
@@ -416,7 +464,7 @@ def _archive_members(filename: str, data: bytes) -> tuple[dict[str, bytes], set[
                 if path.endswith((".so", ".pyd")):
                     compiled.add(path)
                     continue
-                if member.size > MAX_SOURCE_BYTES:
+                if member.size > (MAX_METADATA_BYTES if _is_metadata(path) else MAX_SOURCE_BYTES):
                     problems.append(f"{path}: {member.size} bytes, over the per-file limit; not read")
                     continue
                 total += member.size
@@ -425,7 +473,7 @@ def _archive_members(filename: str, data: bytes) -> tuple[dict[str, bytes], set[
                 handle = archive_tar.extractfile(member)
                 if handle is None:
                     continue
-                sources[path] = handle.read(MAX_SOURCE_BYTES + 1)[:MAX_SOURCE_BYTES]
+                sources[path] = read_limited(handle, MAX_SOURCE_BYTES)[:MAX_SOURCE_BYTES]
         except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
             raise ReleaseError(f"{filename}: damaged tar archive ({exc})") from exc
         finally:
@@ -433,6 +481,47 @@ def _archive_members(filename: str, data: bytes) -> tuple[dict[str, bytes], set[
         return sources, compiled, problems
 
     raise ReleaseError(f"{filename}: unsupported archive type")
+
+
+def _is_metadata(path: str) -> bool:
+    """A wheel's ``NAME.dist-info/METADATA`` or an sdist's top-level ``NAME-VERSION/PKG-INFO``."""
+    parts = path.split("/")
+    return len(parts) == 2 and ((parts[0].endswith(".dist-info") and parts[1] == "METADATA") or parts[1] == "PKG-INFO")
+
+
+def _read_metadata(sources: dict[str, bytes], is_wheel: bool, problems: list[str]) -> tuple[list[str] | None, str | None]:
+    """``Requires-Dist`` and ``Requires-Python`` from the archive's metadata file, parsed as headers only (never executed).
+
+    A wheel's METADATA is authoritative: no ``Requires-Dist`` means no requirements. An sdist's PKG-INFO declares
+    requirements reliably only from metadata version 2.2 on, and only when ``Requires-Dist`` is not ``Dynamic``;
+    otherwise the requirements are reported as unknown (None).
+    """
+    from email.parser import BytesHeaderParser
+
+    names = sorted(p for p in sources if _is_metadata(p))
+    contents = {path: sources.pop(path) for path in names}  # never parsed as modules
+    if len(names) != 1:
+        if len(names) > 1:
+            problems.append(f"{len(names)} metadata files in the archive ({', '.join(names[:3])}); requirements not read")
+        return None, None
+    try:
+        message = BytesHeaderParser().parsebytes(contents[names[0]])
+    except (ValueError, TypeError, UnicodeError) as exc:  # the email parser is lenient; this is for the unexpected
+        problems.append(f"{names[0]}: unreadable ({exc})")
+        return None, None
+    python = message.get("Requires-Python")
+    python = str(python).strip() if python else None
+    requires = [str(r).strip() for r in message.get_all("Requires-Dist") or [] if str(r).strip()]
+    if not is_wheel:
+        version = str(message.get("Metadata-Version") or "0")
+        dynamic = {str(d).strip().lower() for d in message.get_all("Dynamic") or []}
+        try:
+            declared = tuple(int(x) for x in version.split(".")[:2]) >= (2, 2) and "requires-dist" not in dynamic
+        except ValueError:
+            declared = False
+        if not declared:
+            return None, python
+    return requires, python
 
 
 def _strip_sdist_prefix(paths: Iterable[str], roots: tuple[str, ...]) -> dict[str, str]:
@@ -461,6 +550,7 @@ def snapshot_from_archive(distribution: str, version: str, filename: str, data: 
     """Parse every module under ``roots`` (top-level import names) in a wheel or sdist."""
     roots = tuple(sorted(set(roots)))
     sources, compiled, problems = _archive_members(filename, data)
+    requires_dist, requires_python = _read_metadata(sources, filename.endswith(".whl"), problems)
     if filename.endswith(".whl"):
         mapping = {path: path for path in [*sources, *compiled]}
     else:
@@ -487,7 +577,8 @@ def snapshot_from_archive(distribution: str, version: str, filename: str, data: 
         if info.error:
             problems.append(f"{name}: {info.error}")
         infos[name] = info
-    return Snapshot(canonicalize_name(distribution), version, filename, roots, module_source.modules, module_source.opaque, infos, problems)
+    return Snapshot(canonicalize_name(distribution), version, filename, roots, module_source.modules, module_source.opaque, infos, problems,
+                    requires_dist, requires_python)
 
 
 # ---------------------------------------------------------------------------
@@ -551,6 +642,13 @@ class ApiCache:
         except (ValueError, KeyError, TypeError, InvalidVersion) as exc:
             self.problems.append(f"cached release list of {distribution} is unreadable ({exc}); ignored")
             return None
+
+    def listing_fetched(self, source: str, distribution: str) -> float | None:
+        """When the cached release list of ``distribution`` from ``source`` was fetched (unix time), if cached."""
+        row = self._connection.execute(
+            "SELECT fetched FROM listings WHERE source = ? AND distribution = ?", (source, canonicalize_name(distribution))
+        ).fetchone()
+        return float(row[0]) if row else None
 
     def store_listing(self, source: str, distribution: str, releases: list[Release]) -> None:
         data = json.dumps([{"version": str(r.version), "files": [f.to_dict() for f in r.files]} for r in releases])

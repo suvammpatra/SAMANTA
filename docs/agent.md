@@ -4,16 +4,21 @@
 
 `samanta agent` gives coding agents and scripts compact, evidence-first
 answers about a project's dependencies. The workflow:
-1. `inspect` once. It runs SURFACE, the dependency graph, COVERAGE and,
-   when asked, BREAK and FLOOR, and saves everything in
-   `.samanta/agent/state.json`.
+1. `inspect` once. It runs SURFACE, the dependency graph, COVERAGE and
+   RISK, and saves everything in `.samanta/agent/state.json`. When asked,
+   it also runs BREAK, FLOOR, SECURITY, ADVISOR, CHANGE-MAP, ECOSYSTEM
+   release activity, REGRESSION and AUTO-FIX planning. PREDICT runs for
+   every BREAK target.
 2. Ask small questions of the saved state. An agent can fetch one finding,
    one dependency or one page without loading the whole analysis.
 
 ```
 samanta agent inspect [--break DIST[@[FROM..]TO]]... [--break-all] [--floor]
                       [--tape NAME]... [--no-tapes] [--offline] [--index-url URL | --find-links DIR]
-                      [--cache-dir DIR] [--no-cache] [--no-lock] [--exclude GLOB]... [--quiet]
+                      [--cache-dir DIR] [--no-cache] [--no-lock] [--exclude GLOB]...
+                      [--security] [--import-advisories PATH] [--advise [DIST ...]] [--changes]
+                      [--activity] [--regression BASELINE CANDIDATE] [--fixes]
+                      [--risk-policy NAME|FILE] [--quiet]
 samanta agent summary
 samanta agent findings [--dependency DIST] [--file PATH] [--engine E] [--code C] [--certainty C]
                        [--min-severity S] [--changed-since previous|FILE] [--limit N] [--cursor C]
@@ -24,7 +29,21 @@ samanta agent graph DIST [--depth N]
 samanta agent coverage [--dependency DIST] [--class CLASS] [--file PATH]
 samanta agent export
 samanta agent schema [KIND]
+samanta agent risk [DIST] [--evidence]      # the band; with DIST every factor, its points and findings
+samanta agent advice [DIST]                 # recommendation, alternatives, rejected candidates and why
+samanta agent security [DIST] [--exposure E]
+samanta agent fixes                         # the saved fix plan (never applied by the agent)
+samanta agent changes DIST [--file PATH] [--limit N] [--cursor C]
+samanta agent regression [DIST]
+samanta agent ecosystem [DIST]
+samanta agent predict DIST                  # estimates, labelled as such
+samanta agent file PATH                     # one source file: its findings (all engines), dependency APIs, unresolved references
 ```
+
+Each upgrade query answers `not-run`, with a hint naming the `inspect`
+flag, when its engine did not run. RISK runs on every `inspect`, so
+`agent risk` always has an answer. A dependency with no evidence in any
+scored dimension is `UNASSESSED`, never `LOW`.
 
 Every action accepts `--pretty`. Output is always one JSON document on
 stdout. It is compact by default, with no spaces after separators and ASCII
@@ -140,11 +159,18 @@ still run.
 ## Read-only by default
 
 - No agent action installs, upgrades, edits project files or publishes
-  anything.
-- `inspect` writes only `.samanta/agent/state.json` (rotating the previous
-  one to `previous.json`, atomically) and the release snapshot cache.
-- The network is used only by BREAK and FLOOR, to fetch release files, and
-  never with `--offline` or `--find-links`.
+  anything. AUTO-FIX plans are saved, never applied. Applying one is a
+  separate, explicitly approved `samanta fix --apply PLAN --yes`.
+- `inspect` writes only the following:
+  - `.samanta/agent/state.json`, rotating the previous one to
+    `previous.json` atomically;
+  - the release snapshot cache;
+  - with `--security`, the advisory store;
+  - with `--fixes`, the plan under `.samanta/fixes/<id>/`.
+- The network is used only for these, and never with `--offline`:
+  - BREAK, FLOOR, ADVISOR, CHANGE-MAP and `--activity` fetch release files
+    or listings (also not with `--find-links`);
+  - SECURITY queries `https://api.osv.dev`.
 - Release files are parsed, never executed.
 - Queries read the state file only. The state file is size-checked and
   validated before use.
@@ -167,7 +193,12 @@ query.show(state, "6d9fb6ad")
 query.dependency(state, "requests")
 query.graph(state, "requests", depth=1)
 query.coverage(state, dependency="requests", classification="STATIC_ONLY")
+query.risk(state, "requests", evidence=True)
+query.file(state, "src/app.py")
 ```
+
+The other 2.0 queries are `advice`, `security`, `fixes`, `changes`,
+`regression`, `ecosystem` and `predict` ([api-reference.md](api-reference.md)).
 
 Every query function returns a JSON-ready dict and raises
 `samanta.agent.AgentError` (with `code`, `message`, `hint` and `to_dict()`)
@@ -176,53 +207,33 @@ to `samanta.agent.staleness(state)`.
 
 ## Size
 
-Measured sizes are in [benchmarks.md](benchmarks.md#token-efficiency). On
-the two real benchmark projects, compared with reading the engines' own
-JSON reports:
+Measured sizes are in [benchmarks.md](benchmarks.md#token-efficiency). The
+table compares each output with reading every engine's own JSON report. It
+covers the two real benchmark projects, each run with and without the
+upgrade engines (SAMANTA 2.0.0rc1, `tiktoken` `cl100k_base`):
 
 | output | share of the baseline's tokens |
 | --- | --- |
-| summary | 7.6–15% |
-| one dependency | 7–13% |
-| one finding with evidence | 2–5% |
-| the whole state (`export`) | 82–84% |
+| summary | 2.7–8.7% |
+| one dependency | 5.6–10.2% |
+| one finding with evidence | 0.4–4.2% |
+| the risk overview (`risk`) | 0.6–1.5% |
+| the whole state (`export`) | 77–102% |
 
-All findings of the baseline are retained.
+`export` retains every baseline finding, location and evidence record. It
+is not meant as agent context: ask the narrower queries instead.
 
-## MCP (Model Context Protocol): evaluated, not implemented
+## MCP (Model Context Protocol)
 
-**Decision: deferred.** The agent interface is designed so that an MCP
-server can be a thin, optional adapter. It is not part of this release,
-because it could not be tested against real MCP clients here, and SAMANTA
-does not claim untested integrations.
+`samanta mcp` serves the same queries as MCP tools over stdio:
+- It uses JSON-RPC 2.0 and only the standard library, with no extra
+  dependency or package extra.
+- It is read-only. `samanta_inspect` is offered only with
+  `--allow-inspect`.
+- Each response is capped (`--max-bytes`). A larger answer is a
+  `response-too-large` tool error with a hint to filter or page, never a
+  truncated document.
 
-Evaluation:
-- **Fit.** Every query is already a pure function from (state, arguments) to
-  a small JSON document with a schema and structured errors. That is what
-  an MCP tool returns. No engine code would change.
-- **Tools.** `samanta_summary`, `samanta_findings` (filters, `limit` ≤ 100,
-  cursor), `samanta_show`, `samanta_dependency`, `samanta_graph`
-  (`depth` ≤ 3), `samanta_coverage` and `samanta_schema`.
-  - `samanta_inspect` would be exposed separately and marked as writing the
-    state file and possibly using the network for release data.
-  - `export` would not be a tool. The whole state is the large document the
-    other tools exist to avoid.
-- **Evidence.** It is retrieved through `samanta_show` (one finding, its
-  evidence records) or `samanta_findings` with `evidence: true` for one
-  page. Never all at once.
-- **Size.** Every tool result would be capped, for example at 20,000
-  characters. A larger result returns the `invalid-argument` error with a
-  hint to filter or page, never a truncated document that looks complete.
-- **Read-only.** No tool installs, upgrades or edits files.
-  `samanta_inspect` is the only writer, and it writes only
-  `.samanta/agent/`. Network access for BREAK and FLOOR would follow the
-  existing `offline` option, defaulting to the cache.
-- **Packaging.** An optional extra (`pip install samanta[mcp]`) with a
-  `samanta-mcp` entry point. The `mcp` SDK would never be a dependency of
-  the core package.
-- **Testing needed before it ships:** a stdio round-trip test with the
-  reference client, schema validation of every tool result, size-cap tests,
-  and a check that no tool writes outside `.samanta/agent/`.
-
-Until then, agents that can run commands use the CLI above. Its output is
-the same JSON an MCP tool would return.
+Tested with protocol round trips in process and over a real stdio
+subprocess. It was not tested against named MCP client products. See
+[mcp.md](mcp.md).

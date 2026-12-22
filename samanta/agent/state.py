@@ -60,6 +60,36 @@ NEXT_ACTIONS = {
     "floor-too-low": "raise the lower bound of {distribution} (see the message for the evidence)",
     "floor-over-tight": "optional: the lower bound of {distribution} could be relaxed",
     "floor-unverifiable": "review the lower bound of {distribution} by hand: the evidence is incomplete",
+    "vulnerable-dependency": "upgrade {distribution} to a fixed version (see data.remediation; samanta fix --security can propose the constraint)",
+    "advisory-data-unavailable": "fetch advisories (run samanta security without --offline) or import an OSV export (--import-advisories PATH)",
+    "requires-python-changed": "check that every supported Python version satisfies {distribution}'s new Requires-Python",
+    "requirement-added": "no action needed unless the new requirement conflicts with the environment",
+    "requirement-removed": "no action needed; declare it yourself if the project imports it directly",
+    "requirement-changed": "check that the installed environment satisfies {distribution}'s changed requirement ({subject})",
+    "return-changed": "review the listed calls to {subject}: the same call returns a different value",
+    "exception-changed": "review the error handling around {subject}: it raises differently",
+    "warning-changed": "address the new warnings from {subject} (often deprecations)",
+    "effects-changed": "review {subject}: its side effects changed",
+    "receiver-changed": "review {subject}: the object's state after the call changed",
+    "stream-changed": "review the iteration over {subject}: it yields different items",
+    "call-missing": "check why {subject} is no longer called in the candidate recording",
+    "call-new": "check why {subject} is newly called in the candidate recording",
+    "call-order-changed": "check whether the project depends on the order of calls to {distribution}",
+    "replay-failed": "re-run the replay of {subject} with --isolate, or check its error",
+    "upgrade-blocked": "upgrade or relax the requiring package first ({subject})",
+    "declared-constraint-excludes": "change the project's requirement on {distribution} (samanta fix can propose it)",
+    "python-incompatible": "keep {distribution} below this version, or move to a Python version it supports",
+    "requirement-unsatisfied": "upgrade the required dependency together with {distribution} ({subject})",
+    "version-capped": "optional: a requirement excludes {distribution}'s newest release ({subject})",
+    "upgrade-risk": "inspect the risk factors: samanta agent risk {distribution}",
+    "upgrade-recommended": "review the recommendation and its unresolved items: samanta agent advice {distribution}",
+    "no-safe-candidate": "no newer release passes the checks: see samanta agent advice {distribution} for the rejections",
+    "estimate-version-jump": "no action needed: an estimate from the version numbers",
+    "estimate-unassessed-usage": "make the unresolved references resolvable, or review them by hand",
+    "estimate-unverified-behaviour": "record a run that exercises the unobserved APIs of {distribution} (samanta record)",
+    "estimate-migration-effort": "no action needed: an estimate of the work the breaking findings imply",
+    "estimate-transitive-impact": "check the packages that depend on {distribution} after upgrading",
+    "estimate-api-churn": "no action needed: an estimate from past releases",
 }
 
 
@@ -202,11 +232,30 @@ def inspect_project(
     exclude: Iterable[str] = (),
     use_lock: bool = True,
     previous: dict[str, Any] | None = None,
+    security: bool = False,
+    advisories: Iterable[str | os.PathLike[str]] = (),
+    advise: bool | Iterable[str] = False,
+    changes: bool = False,
+    release_activity: bool = False,
+    regression: tuple[Any, Any] | None = None,
+    fixes: bool = False,
+    risk_policy: Any = None,
+    risk_overrides: dict[str, int] | None = None,
+    python_version: str | None = None,
 ) -> dict[str, Any]:
     """Run the engines and return the agent state document (not saved; see :func:`save_state`).
 
     ``tapes=None`` uses every readable tape in the configured tape directory.
     ``previous`` (an earlier state) lets unchanged BREAK runs be reused.
+
+    Upgrade intelligence (each optional): ``security`` (OSV advisories; with
+    ``offline`` only the local store), ``advisories`` (OSV exports to import
+    first), ``advise`` (ADVISOR for the direct dependencies, or for the names
+    given), ``changes`` (CHANGE-MAP per BREAK target), ``release_activity``
+    (ECOSYSTEM release counts and dates; reads release lists), ``regression``
+    (a ``(baseline, candidate)`` pair of tapes) and ``fixes`` (an AUTO-FIX
+    plan, saved under ``.samanta/fixes/``, never applied). PREDICT runs for
+    every BREAK target, ECOSYSTEM's offline part and RISK always run.
     """
     from samanta import __version__
     from samanta.analyzers.api_surface import analyze_surface
@@ -256,11 +305,13 @@ def inspect_project(
     graph = timed("graph", build_graph, root, surface=surface, use_lock=use_lock)
 
     targets = [t if isinstance(t, BreakTarget) else BreakTarget.parse(t) for t in breaks]
+    history = _history(offline, index_url, find_links, cache_dir, use_cache,
+                       needed=bool(targets or break_all or advise or changes or release_activity or fixes), errors=errors)
     if break_all:
         named = {t.distribution for t in targets}
         targets += [BreakTarget(name) for name in sorted(surface.dependencies)
                     if name not in named and surface.dependencies[name].installed_version and graph.nodes.get(name) is not None and graph.nodes[name].direct]
-    break_docs, break_runs, break_findings = [], [], []
+    break_docs, break_runs, break_findings, break_reports = [], [], [], []
     reusable = {run["key"]: run for run in (previous or {}).get("engines", {}).get("break", []) if "key" in run}
     previous_findings = {f["id"]: f for f in (previous or {}).get("findings", [])}
     previous_evidence = (previous or {}).get("evidence", {})
@@ -280,7 +331,8 @@ def inspect_project(
             continue
         try:
             report = timed("break", _run_break, root, target, offline=offline, index_url=index_url, find_links=find_links,
-                           cache_dir=cache_dir, use_cache=use_cache, exclude=exclude, tapes=tape_list, surface=surface, remap=True)
+                           cache_dir=cache_dir, use_cache=use_cache, exclude=exclude, tapes=tape_list, surface=surface, remap=True,
+                           history=history)
         except AgentError as exc:
             errors.append({"engine": "break", "distribution": target.distribution, "code": exc.code, "message": exc.message})
             continue
@@ -294,6 +346,7 @@ def inspect_project(
         break_runs.append(run_info)
         break_findings += report.findings
         break_docs.append(report.to_dict())
+        break_reports.append(report)
 
     floor_list: list[Finding] = []
     floor_info: dict[str, Any] | None = None
@@ -312,7 +365,26 @@ def inspect_project(
 
     coverage = timed("coverage", analyze_coverage, root, surface=surface, graph=graph, breaks=break_docs)
 
-    all_findings = sort_findings([*graph.findings, *coverage.findings, *break_findings, *floor_list])
+    extra = _upgrade_engines(
+        root, timed, errors, notes, surface=surface, graph=graph, coverage=coverage, history=history, break_runs=break_runs,
+        break_docs=break_docs, break_reports=break_reports, tape_list=tape_list, offline=offline, cache_dir=cache_dir,
+        security=security, advisories=list(advisories), advise=advise, changes=changes, release_activity=release_activity,
+        regression=regression, fixes=fixes, exclude=exclude, python_version=python_version, risk_policy=risk_policy,
+    )
+    from samanta.upgrade.risk import PolicyError, assess_risk, assessed_dimensions
+
+    pre_risk = [*graph.findings, *coverage.findings, *break_findings, *floor_list, *extra["findings"]]
+    dims = assessed_dimensions(graph=graph, coverage=coverage, break_runs=break_runs, security=extra["reports"].get("security"),
+                               regression=extra["reports"].get("regression"))
+    try:
+        risk = timed("risk", assess_risk, pre_risk, assessed=dims, policy=risk_policy, overrides=risk_overrides,
+                     targets={run["distribution"]: {"from": run["from"], "to": run["to"]} for run in break_runs},
+                     previous=(previous or {}).get("risk") if (previous or {}).get("risk") else None)
+    except PolicyError as exc:
+        raise AgentError("invalid-argument", str(exc), "risk policies: default, strict, security-first") from exc
+    extra["docs"]["risk"] = risk.to_dict()
+
+    all_findings = sort_findings([*pre_risk, *risk.findings])
     evidence_table: dict[str, dict[str, Any]] = {}
     observed = {(name, a.api): a.observed_calls for name, dep in coverage.dependencies.items() for a in dep.apis}
     versions = {run["distribution"]: {"from": run["from"], "to": run["to"]} for run in break_runs}
@@ -346,6 +418,8 @@ def inspect_project(
             "coverage": coverage.totals(),
             "break": break_runs,
             "floor": floor_info,
+            **extra["engines"],
+            "risk": risk.project(),
         },
         "timings": timings | {"total": round(time.perf_counter() - started, 4)},
         "errors": errors,
@@ -354,9 +428,143 @@ def inspect_project(
         "evidence": dict(sorted(evidence_table.items())),
         "graph": _without_findings(graph.to_dict()),
         "coverage": _without_findings(coverage.to_dict()),
+        **{key: _strip(doc) for key, doc in extra["docs"].items()},
         "notes": notes + graph.notes + [n for n in coverage.notes if n not in notes],
     }
+    if history is not None and history.cache is not None:
+        history.cache.close()
     return state
+
+
+def _strip(doc: Any) -> Any:
+    if isinstance(doc, list):
+        return [_strip(d) for d in doc]
+    return _without_findings(doc) if isinstance(doc, dict) and "findings" in doc else doc
+
+
+def _history(offline: bool, index_url: str | None, find_links: Any, cache_dir: Any, use_cache: bool, *, needed: bool,
+             errors: list[dict[str, str]]) -> Any:
+    """One release history (and cache) shared by every engine of this inspection, or None when none needs release data."""
+    if not needed:
+        return None
+    from samanta.analyzers.releases import DEFAULT_INDEX_URL, ApiCache, LocalDirectory, PyPIIndex, ReleaseError, ReleaseHistory
+
+    try:
+        source = LocalDirectory(find_links) if find_links else PyPIIndex(index_url or DEFAULT_INDEX_URL)
+    except ReleaseError as exc:
+        errors.append({"engine": "releases", "distribution": "", "code": "release-data-unavailable", "message": str(exc)})
+        return None
+    return ReleaseHistory(source, ApiCache(cache_dir) if use_cache else None, offline=offline)
+
+
+def _upgrade_engines(root: Path, timed: Any, errors: list[dict[str, str]], notes: list[str], *, surface: Any, graph: Any, coverage: Any,
+                     history: Any, break_runs: list[dict[str, Any]], break_docs: list[dict[str, Any]], break_reports: list[Any],
+                     tape_list: list[Any], offline: bool, cache_dir: Any, security: bool, advisories: list[Any], advise: Any,
+                     changes: bool, release_activity: bool, regression: tuple[Any, Any] | None, fixes: bool, exclude: list[str],
+                     python_version: str | None, risk_policy: Any = None) -> dict[str, Any]:
+    """SECURITY, ECOSYSTEM, CHANGE-MAP, PREDICT, REGRESSION, ADVISOR and AUTO-FIX for one inspection."""
+    if changes and not break_runs:
+        notes.append("CHANGE-MAP did not run: it maps BREAK targets, and no --break target was given")
+    from samanta.upgrade.ecosystem import analyze_ecosystem
+    from samanta.upgrade.predict import predict_upgrade
+
+    findings: list[Finding] = []
+    engines: dict[str, Any] = {}
+    docs: dict[str, Any] = {}
+    reports: dict[str, Any] = {}
+    store = None
+    if security or advisories:
+        from samanta.analyzers.advisories import AdvisoryError, AdvisoryStore
+        from samanta.upgrade.security import analyze_security
+
+        try:
+            store = AdvisoryStore(cache_dir)
+        except (OSError, AdvisoryError) as exc:
+            errors.append({"engine": "security", "distribution": "", "code": "advisory-store-unavailable", "message": str(exc)})
+        else:
+            sec = timed("security", analyze_security, root, graph=graph, surface=surface, store=store, offline=offline, import_paths=advisories)
+            reports["security"] = sec
+            findings += sec.findings
+            docs["security"] = sec.to_dict()
+            summary = docs["security"]["summary"]
+            engines["security"] = {k: summary[k] for k in ("packages_checked", "vulnerabilities", "by_exposure")} | {
+                "without_data": len(summary["packages_without_data"])}
+            targets = {run["distribution"]: run["to"] for run in break_runs if run.get("to")}
+            if targets:  # the upgrade targets' own vulnerabilities (from the store only): what RISK scores for an upgrade
+                target_check = timed("security", analyze_security, root, graph=graph, surface=surface, packages=sorted(targets),
+                                     versions=targets, store=store, offline=True)
+                found = [f for f in target_check.findings if f.code == "vulnerable-dependency"]
+                findings += found
+                engines["security"]["target_vulnerabilities"] = {name: sorted(f.data["advisory"] for f in found if f.distribution == name)
+                                                                 for name in sorted(targets)}
+    eco = timed("ecosystem", analyze_ecosystem, root, graph=graph, history=history if release_activity else None,
+                targets=[(run["distribution"], run["to"]) for run in break_runs], activity=release_activity, python_version=python_version)
+    findings += eco.findings
+    docs["ecosystem"] = eco.to_dict()
+    engines["ecosystem"] = {"shared": len(eco.shared), "activity": len(eco.activity), "targets": len(eco.targets), "findings": len(eco.findings)}
+    notes += eco.notes
+    predictions, change_docs = [], []
+    for run, doc in zip(break_runs, break_docs, strict=True):
+        name = run["distribution"]
+        prediction = timed("predict", predict_upgrade, name, breaking=doc, coverage=coverage, graph=graph,
+                           apis=list(surface.dependencies[name].apis) if name in surface.dependencies else [])
+        findings += prediction.findings
+        predictions.append(prediction.to_dict())
+        if changes and history is not None:
+            from samanta.analyzers.breaking import BreakError
+            from samanta.upgrade.change_map import analyze_changes
+
+            try:
+                cmap = timed("changes", analyze_changes, root, name, from_version=run["from"], to_version=run["to"], history=history,
+                             surface=surface, break_findings=[Finding.from_dict(f) for f in doc["findings"]], exclude=exclude,
+                             python_version=python_version)
+            except BreakError as exc:
+                errors.append({"engine": "changes", "distribution": name, "code": "release-data-unavailable", "message": str(exc)})
+            else:
+                findings += cmap.findings
+                change_docs.append(cmap.to_dict())
+    if predictions:
+        docs["predict"] = predictions
+        engines["predict"] = [{"distribution": p["distribution"], "estimates": len(p["findings"])} for p in predictions]
+    if change_docs:
+        docs["changes"] = change_docs
+        engines["changes"] = [{"distribution": c["distribution"], "from": c["from"], "to": c["to"], **c["summary"]} for c in change_docs]
+    if regression is not None:
+        from samanta.upgrade.regression import analyze_regression
+
+        reg = timed("regression", analyze_regression, root, regression[0], candidate=regression[1], breaks=break_docs, surface=surface)
+        reports["regression"] = reg
+        findings += reg.findings
+        docs["regression"] = reg.to_dict()
+        engines["regression"] = docs["regression"]["summary"]
+    if advise and history is not None:
+        from samanta.upgrade.advisor import advise as run_advisor
+
+        names = None if advise is True else list(advise)
+        try:
+            advice = timed("advisor", run_advisor, root, names, graph=graph, surface=surface, coverage=coverage, history=history, store=store,
+                           python_version=python_version, regressions=[reports["regression"]] if "regression" in reports else [], exclude=exclude,
+                           risk_policy=risk_policy)  # the inspection's policy (a name or a loaded table), as RISK uses
+        except ValueError as exc:
+            errors.append({"engine": "advisor", "distribution": "", "code": "invalid-argument", "message": str(exc)})
+        else:
+            findings += advice.findings
+            docs["advice"] = advice.to_dict()
+            engines["advice"] = {a.distribution: (a.recommended.version if a.recommended else None) for a in advice.advice.values()}
+    if fixes:
+        from samanta.upgrade.fix import plan_fixes, save_plan
+
+        plan = timed("fix", plan_fixes, root, break_reports=break_reports, history=history, security=reports.get("security"),
+                     upgrades={run["distribution"]: run["to"] for run in break_runs if run.get("to")})
+        if plan.fixes or plan.manual:
+            save_plan(plan)
+        doc = plan.to_dict()
+        docs["fixes"] = {k: doc[k] for k in ("id", "summary", "manual", "notes")} | {
+            "fixes": [{k: f[k] for k in ("id", "kind", "title", "status", "files", "finding_ids")} for f in doc["fixes"]]}
+        engines["fixes"] = {"plan": plan.id, **doc["summary"]}
+    if store is not None:
+        store.close()
+    return {"findings": findings, "engines": engines, "docs": docs, "reports": reports}
 
 
 def _without_findings(document: dict[str, Any]) -> dict[str, Any]:
@@ -382,6 +590,8 @@ def _break_key(distribution: str, start: str, end: str, fingerprint: str) -> str
 
 def _break_doc(run: dict[str, Any], findings: list[Finding]) -> dict[str, Any]:
     return {"kind": "break", "distribution": run["distribution"], "from": {"version": run["from"]}, "to": {"version": run["to"]},
+            "summary": {"apis_checked": run.get("apis_checked", 0)},
+            "unassessed": {"unresolved_references": run.get("unresolved_references", 0)},
             "findings": [f.to_dict() for f in findings]}
 
 
@@ -443,6 +653,8 @@ def _record(finding: Finding, table: dict[str, dict[str, Any]], observed: dict[t
             record["limitations"] = list(finding.limitations)
     elif finding.limitations:
         record["open_questions"] = list(finding.limitations)
+    if finding.data:
+        record["data"] = finding.data
     return record
 
 
@@ -452,6 +664,7 @@ def _restore(record: dict[str, Any], evidence: dict[str, Any]) -> Finding:
         record["engine"], record["code"], record["certainty"], record["severity"], record["distribution"], record["subject"],
         record["message"], [Evidence.from_dict(evidence[e]) for e in record["evidence"] if e in evidence] or [Evidence("heuristic", "previous state", "evidence not retained")],
         _locations(record.get("locations", [])), list(record.get("limitations", record.get("open_questions", []))),
+        dict(record.get("data", {})),
     )
 
 

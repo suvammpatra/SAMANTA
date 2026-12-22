@@ -169,9 +169,81 @@ limitation from a bug. The capability pages have the details.
   that changes BREAK's results is not detected; run `inspect` without the
   previous state (delete `.samanta/agent/state.json`) after upgrading a
   development build.
-* No MCP server: evaluated and deferred ([agent.md](agent.md#mcp-model-context-protocol-evaluated-not-implemented)).
-* RISK, ADVISOR, SECURITY, AUTO-FIX, CHANGE-MAP, PREDICT, ECOSYSTEM and
-  REGRESSION from the 2.0 blueprint are not implemented.
+* ECOSYSTEM reads release data only with `--activity`. Without it, an
+  inspection does not check a target's own requirements, which
+  `samanta upgrade` does.
+
+## SECURITY (2.0 development line)
+
+* **Advisory data is OSV's.** Coverage, accuracy and timeliness are those of
+  OSV and the PyPA advisory database. A package with no advisory is
+  reported as checked with no known vulnerability, never as secure.
+* **Exposure is not exploitability.** `api-referenced` and
+  `runtime-observed` show that the project reaches a function the advisory
+  names. Whether the vulnerable path is reachable with attacker-controlled
+  input is not analysed. Many advisories name no function; for those,
+  reachability is `unknown`.
+* Only `ECOSYSTEM` ranges and explicit version lists are evaluated.
+  `GIT`/`SEMVER` ranges are reported as not evaluated.
+* Severity is the advisory's CVSS v3 base score where given, else the
+  database's label, else `medium`, used for ordering only.
+* Online checks send the project's distribution names to `api.osv.dev`. Use
+  `--offline` with an imported export to avoid that.
+
+## CHANGE-MAP, REGRESSION, ECOSYSTEM, PREDICT (2.0 development line)
+
+* CHANGE-MAP inherits BREAK's static analysis. Finding the release that
+  introduced a change reads additional snapshots. When intermediate
+  releases cannot be read, the step is `undetermined`.
+* REGRESSION compares recorded outcomes. It finds only what the tapes
+  exercised, and "explained" means a BREAK finding names the same API, not
+  that the change is intended.
+* ECOSYSTEM reports facts (concentration, release dates, constraints). It
+  has no health or maintenance score, and absent data is reported as absent.
+* PREDICT's results are estimates from stated rules. They are never scored,
+  and they are not validated against real upgrade outcomes.
+
+## RISK and ADVISOR (2.0 development line)
+
+* **The score is a policy, not a measurement.** Points and caps are
+  documented rules chosen by judgement. They make results comparable and
+  explainable, not statistically calibrated. Change them with a policy file.
+* A band covers only the assessed dimensions (`assessed`, `completeness`).
+  `LOW` with security not assessed says nothing about security.
+* ADVISOR's verification levels state which evidence exists (`resolvable`,
+  `api-compatible`, `replayed`). `tested` is never set: SAMANTA does not
+  install candidates or run test suites.
+* ADVISOR scores candidates with its own, narrower RISK inputs. Its score
+  for a version can differ from `samanta risk` for the same upgrade (see
+  [advisor.md](advisor.md)).
+* With `--find-links`, release listings carry no `Requires-Python`. Only
+  evaluated candidates have their metadata read.
+
+## AUTO-FIX (2.0 development line)
+
+* Renames are proposed only when a release names the replacement:
+  - a deprecation message naming it;
+  - an alias of a surviving object.
+
+  Anything else is a manual item.
+* Constraint edits cover what SAMANTA's dependency detection reads:
+  - `pyproject.toml` dependencies, optional dependencies and dependency
+    groups;
+  - `requirements*.txt`.
+
+  A requirement written more than once, or with a URL, is manual. Lock
+  files are never edited: re-lock after applying.
+* `--validate` re-runs the analysis on a copy of the project. It does not
+  run the project's tests.
+
+## MCP (2.0 development line)
+
+* stdio only: no HTTP transport.
+* Tools only: no resources or prompts, no batches, no progress or
+  cancellation.
+* `initialize` is not enforced before tool calls.
+* Not tested against named MCP client products, only by protocol
+  round-trip tests in process and over a stdio subprocess.
 
 ## Security
 

@@ -112,6 +112,8 @@ class Finding:
     evidence: list[Evidence]
     locations: list[Location] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
+    # Engine-specific, machine-readable facts (an advisory's fixed versions, a risk score...). Not part of the id.
+    data: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.certainty not in CERTAINTIES:
@@ -140,7 +142,7 @@ class Finding:
             "locations": [loc.to_dict() for loc in self.locations],
             "evidence": [item.to_dict() for item in self.evidence],
             "limitations": list(self.limitations),
-        }
+        } | ({"data": self.data} if self.data else {})
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Finding:
@@ -155,6 +157,7 @@ class Finding:
             evidence=[Evidence.from_dict(e) for e in data["evidence"]],
             locations=[Location.from_dict(loc) for loc in data.get("locations", [])],
             limitations=[str(x) for x in data.get("limitations", [])],
+            data=dict(data["data"]) if isinstance(data.get("data"), dict) else {},
         )
 
 

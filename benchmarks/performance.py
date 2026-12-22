@@ -11,7 +11,11 @@ directory; nothing is written into the repository.
   shows how graph construction scales with the environment;
 * with ``--find-links DIR`` and ``--break DIST@FROM..TO``: BREAK through
   ``agent inspect`` cold (empty snapshot cache), cached (warm cache, no
-  previous state) and incremental (previous state, unchanged inputs: reused).
+  previous state) and incremental (previous state, unchanged inputs: reused);
+* the 2.0 upgrade engines on the synthetic project: SECURITY against a
+  generated store of ``--advisories`` OSV records for ``packaging`` (import
+  and check), ECOSYSTEM (graph only), RISK over the state's findings, the
+  agent's risk and file queries, and MCP requests answered in process.
 
 Each measurement is repeated ``--repeat`` times; the table shows the minimum
 and the median wall time and the peak traced allocation (tracemalloc) of the
@@ -100,6 +104,59 @@ def measure(label: str, func: Any, repeat: int, setup: Any = None) -> dict[str, 
             "peak_mib": round(peak / 2**20, 2)}
 
 
+def _osv_records(count: int) -> list[dict[str, Any]]:
+    """Deterministic OSV records for packaging: every 7th affects the installed version, a third name affected functions."""
+    records = []
+    for i in range(count):
+        fixed = f"{1 + i % 30}.{i % 10}"
+        record = {"id": f"PYSEC-2000-{i}", "aliases": [f"CVE-2000-{i}"], "summary": f"synthetic advisory {i}",
+                  "affected": [{"package": {"ecosystem": "PyPI", "name": "packaging"},
+                                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "999" if i % 7 == 0 else fixed}]}]}]}
+        if i % 3 == 0:
+            record["affected"][0]["ecosystem_specific"] = {"affected_functions": ["packaging.version.parse"]}
+        records.append(record)
+    return records
+
+
+def _upgrade_engines(rows: list[dict[str, Any]], facts: dict[str, Any], base: Path, project: Path, surface: Any, graph: Any,
+                     state: dict[str, Any], options: argparse.Namespace) -> None:
+    from samanta.agent import query
+    from samanta.agent.mcp import McpServer
+    from samanta.analyzers.advisories import AdvisoryStore
+    from samanta.upgrade.ecosystem import analyze_ecosystem
+    from samanta.upgrade.risk import assess_risk
+    from samanta.upgrade.security import analyze_security
+
+    export = base / "osv.json"
+    export.write_text(json.dumps(_osv_records(options.advisories)), encoding="utf-8")
+    counter = iter(range(10**6))
+
+    def fresh_import() -> None:
+        with AdvisoryStore(base / f"store-{next(counter)}") as store:
+            store.import_osv(export)
+
+    rows.append(measure(f"security: import {options.advisories} OSV records", fresh_import, options.repeat))
+    store = AdvisoryStore(base / "store")
+    store.import_osv(export)
+    rows.append(measure("security: check installed packages (offline)",
+                        lambda: analyze_security(project, graph=graph, surface=surface, store=store, offline=True), options.repeat))
+    sec = analyze_security(project, graph=graph, surface=surface, store=store, offline=True)
+    facts["security"] = sec.to_dict()["summary"] | {"advisories_stored": options.advisories}
+    store.close()
+    rows.append(measure("ecosystem (graph only, no release data)", lambda: analyze_ecosystem(project, graph=graph, activity=False), options.repeat))
+    scored = [*sec.findings]
+    rows.append(measure(f"risk over {len(scored)} SECURITY findings",
+                        lambda: assess_risk(scored, assessed={"packaging": {"api", "constraints", "security"}}), options.repeat))
+    rows.append(measure("query risk packaging", lambda: query.risk(state, "packaging"), options.repeat))
+    first_file = "perf/mod0.py"  # every module uses packaging (coverage), whether or not it has findings
+    rows.append(measure(f"query file {first_file}", lambda: query.file(state, first_file), options.repeat))
+    server = McpServer(project)
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "samanta_summary", "arguments": {}}}
+    rows.append(measure("mcp tools/call samanta_summary (loads the state)", lambda: server.handle(call), options.repeat))
+    page = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "samanta_findings", "arguments": {"limit": 20}}}
+    rows.append(measure("mcp tools/call samanta_findings (20)", lambda: server.handle(page), options.repeat))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--files", type=int, default=200)
@@ -110,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--find-links", type=Path, help="directory with the release files of the --break targets")
     parser.add_argument("--break", dest="breaks", action="append", default=[])
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--advisories", type=int, default=2000, help="synthetic OSV records for the SECURITY measurements")
     options = parser.parse_args(argv)
 
     import samanta
@@ -148,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         rows.append(measure("query findings page", lambda: query.findings(loaded), options.repeat))
         rows.append(measure("query dependency packaging", lambda: query.dependency(loaded, "packaging"), options.repeat))
         rows.append(measure("query coverage packaging", lambda: query.coverage(loaded, dependency="packaging"), options.repeat))
+        _upgrade_engines(rows, facts, base, project, surface, graph, loaded, options)
 
         if options.environment:
             env = base / "env"

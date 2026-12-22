@@ -5,8 +5,11 @@ problems, with and without ``samanta agent``. The project is copied into a
 temporary directory first, so the benchmark writes nothing into the case.
 
 Baseline (what an agent reads without the agent layer): the standard JSON
-reports, ``samanta break --format json`` for every target plus
-``samanta graph --format json`` and ``samanta coverage --format json``.
+reports of the engines the agent state contains. These are
+``samanta break --format json`` and ``samanta predict --format json`` for
+every target, plus ``samanta graph``, ``samanta coverage``,
+``samanta ecosystem --no-activity`` and ``samanta risk`` (which scores the
+same findings), all with ``--format json``.
 
 Agent outputs:
 
@@ -16,6 +19,17 @@ C. ``agent findings --limit 500``   every finding, brief form
 C2. ``agent findings``              the first page (20) in brief form
 D. ``agent dependency DIST``        one distribution (the one with most findings)
 E. ``agent show ID``                one finding with its evidence
+
+With ``--upgrade-engines`` the inspection also runs SECURITY, ADVISOR,
+CHANGE-MAP and AUTO-FIX (``--security --advise --changes --fixes``); the
+baseline then adds ``samanta security``, ``samanta advise`` and ``samanta
+changes`` JSON for every target, and these agent outputs are measured:
+
+F. ``agent risk``                   the project's risk and every dependency's band
+F2. ``agent risk DIST``             one dependency's factors with the findings behind them
+G. ``agent advice DIST``            one recommendation with alternatives and rejections
+H. ``agent security``               vulnerabilities, brief
+I. ``agent file FILE``              everything about one source file
 
 For each: bytes, tokens, evidence records and duplicate evidence records, and
 which information is retained (finding ids, locations, evidence) relative to
@@ -43,6 +57,19 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+
+def _only(args: list[str], *keep: str) -> list[str]:
+    """The options among ``args`` named in ``keep`` (with their values)."""
+    out, i = [], 0
+    while i < len(args):
+        if args[i] in keep:
+            takes_value = args[i] != "--offline"
+            out += args[i:i + 1 + takes_value]
+            i += 1 + takes_value
+        else:
+            i += 1
+    return out
 
 
 def tokenizer() -> tuple[str, Any]:
@@ -136,10 +163,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--find-links")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--upgrade-engines", action="store_true", help="also run SECURITY, ADVISOR, CHANGE-MAP and AUTO-FIX")
+    parser.add_argument("--import-advisories", help="OSV export for SECURITY (otherwise OSV is queried, or the cache with --offline)")
+    parser.add_argument("--cache-dir")
     options = parser.parse_args(argv)
     label, count = tokenizer()
     source = ["--find-links", options.find_links] if options.find_links else []
     source += ["--offline"] if options.offline else []
+    source += ["--cache-dir", options.cache_dir] if options.cache_dir else []
+    advisories = ["--import-advisories", options.import_advisories] if options.import_advisories else []
     here = Path.cwd()
     with tempfile.TemporaryDirectory(prefix="samanta-tokens-") as temp:
         project = Path(temp) / options.project.name
@@ -151,16 +183,32 @@ def main(argv: list[str] | None = None) -> int:
                 dist, _, versions = target.partition("@")
                 start, _, end = versions.partition("..")
                 baseline.append(cli("break", dist, "--from", start, "--to", end, "--format", "json", *source))
+                baseline.append(cli("predict", dist, "--from", start, "--to", end, "--format", "json", *source))
             baseline.append(cli("graph", "--format", "json"))
             baseline.append(cli("coverage", "--format", "json"))
-            inspect = ["agent", "inspect", "--quiet", *[a for t in options.breaks for a in ("--break", t)], *source]
+            baseline.append(cli("ecosystem", "--no-activity", "--format", "json"))
+            extra: list[str] = []
+            if options.upgrade_engines:
+                baseline.append(cli("security", "--format", "json", "--fail-on", "never", *_only(source, "--offline", "--cache-dir"), *advisories))
+                baseline.append(cli("advise", "--format", "json", *source, *advisories))
+                for target in options.breaks:
+                    dist, _, versions = target.partition("@")
+                    start, _, end = versions.partition("..")
+                    baseline.append(cli("changes", dist, "--from", start, "--to", end, "--format", "json", *source))
+                extra = ["--security", "--advise", "--changes", "--fixes", *advisories]
+            inspect = ["agent", "inspect", "--quiet", *[a for t in options.breaks for a in ("--break", t)], *source, *extra]
             cli(*inspect)
+            baseline.append(cli("risk", "--format", "json"))  # without DIST: scores the findings of the state just saved
             state = json.loads(cli("agent", "export"))
             per_dist: dict[str, int] = {}
             for record in state["findings"]:
                 per_dist[record["distribution"]] = per_dist.get(record["distribution"], 0) + 1
             busiest = max(sorted(per_dist), key=lambda d: per_dist[d])
-            first = state["findings"][0]["id"]
+            in_baseline: set[str] = set()
+            for text in baseline:
+                in_baseline |= set(_findings_in(json.loads(text)))
+            # E: the highest-ranked finding the baseline also has, so its row measures retrieving a known finding
+            first = next((r["id"] for r in state["findings"] if r["id"] in in_baseline), state["findings"][0]["id"])
             outputs = {
                 "A export": [cli("agent", "export")],
                 "B summary": [cli("agent", "summary")],
@@ -170,12 +218,25 @@ def main(argv: list[str] | None = None) -> int:
                 f"D dependency {busiest}": [cli("agent", "dependency", busiest)],
                 f"E show {first}": [cli("agent", "show", first)],
             }
+            if options.upgrade_engines:
+                scored = [d for d in state["risk"]["dependencies"] if d["score"] is not None] or state["risk"]["dependencies"]
+                worst = max(scored, key=lambda d: (d["score"] or 0, d["distribution"]))["distribution"]
+                advised = next((a["distribution"] for a in state["advice"]["advice"] if a["recommended"]), None)
+                located = sorted({loc.rpartition(":")[0] for r in state["findings"] for loc in r["locations"]})
+                outputs["F risk"] = [cli("agent", "risk")]
+                outputs[f"F2 risk {worst}"] = [cli("agent", "risk", worst)]
+                if advised:
+                    outputs[f"G advice {advised}"] = [cli("agent", "advice", advised)]
+                outputs["H security"] = [cli("agent", "security")]
+                if located:
+                    outputs[f"I file {located[0]}"] = [cli("agent", "file", located[0])]
         finally:
             os.chdir(here)
     baseline_findings: dict[str, dict[str, Any]] = {}
     for text in baseline:
         baseline_findings.update(_findings_in(json.loads(text)))
-    rows = [measure("baseline: break + graph + coverage JSON", baseline, count, baseline_findings)]
+    label_base = "baseline: engine reports" + (" incl. security, advise, changes" if options.upgrade_engines else "") + " (JSON)"
+    rows = [measure(label_base, baseline, count, baseline_findings)]
     rows += [measure(name, texts, count, baseline_findings) for name, texts in outputs.items()]
     missing = sorted(set(baseline_findings) - set(_findings_in(json.loads(outputs["A export"][0]))))
     result = {
@@ -190,11 +251,11 @@ def main(argv: list[str] | None = None) -> int:
     }
     print(f"project {options.project.name}; tokenizer: {label}; baseline findings: {len(baseline_findings)}; "
           f"missing from export: {missing or 'none'}")
-    print(f"{'output':<42} {'bytes':>8} {'tokens':>7} {'vs base':>8} {'evid':>5} {'dup':>4} {'find':>5} {'locs':>5} {'w/ev':>5}")
+    print(f"{'output':<62} {'bytes':>8} {'tokens':>7} {'vs base':>8} {'evid':>5} {'dup':>4} {'find':>5} {'locs':>5} {'w/ev':>5}")
     base_tokens = rows[0]["tokens"]
     for row in rows:
         share = f"{100 * row['tokens'] / base_tokens:.1f}%"
-        print(f"{row['output']:<42} {row['bytes']:>8} {row['tokens']:>7} {share:>8} {row['evidence_records']:>5} "
+        print(f"{row['output']:<62} {row['bytes']:>8} {row['tokens']:>7} {share:>8} {row['evidence_records']:>5} "
               f"{row['duplicate_evidence_records']:>4} {row['findings']:>5} {row['findings_with_all_locations']:>5} {row['findings_with_evidence']:>5}")
     if options.json:
         options.json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

@@ -1,8 +1,9 @@
 # The evidence model
 
-> Status: new in the 2.0 development line. Used by BREAK today. The other
-> 2.0 engines will use it as they are built (see
-> [design/samanta-2.0-blueprint.md](design/samanta-2.0-blueprint.md)).
+> Status: new in the 2.0 development line (not in 1.0.0). Every 2.0 engine
+> reports in this model: BREAK, the dependency graph, COVERAGE, SECURITY,
+> CHANGE-MAP, REGRESSION, ECOSYSTEM, PREDICT, RISK, ADVISOR and AUTO-FIX,
+> plus the agent's FLOOR adapter.
 
 SAMANTA's intelligence engines report **findings**. A finding is one
 statement about the project, with the evidence it rests on, how certain it
@@ -26,6 +27,7 @@ depending on the engine that produced them. The model is defined in
 | `locations` | `[{file, line, column?}]`, project-relative with `/` separators |
 | `evidence` | at least one item (below). A finding without evidence cannot be created. |
 | `limitations` | what this finding could not take into account |
+| `data` | optional engine-specific facts, e.g. a vulnerability's `exposure` and `remediation`, a risk finding's `band` and `score`, a regression's `explanation`. Not part of the `id`. |
 
 ## Certainty
 
@@ -34,7 +36,7 @@ depending on the engine that produced them. The model is defined in
 | `confirmed` | both sides were analysed and the project's resolved usage is affected |
 | `possible` | the change is real, but whether it matters depends on values or code that static analysis cannot see |
 | `unknown` | the evidence cannot decide: compiled module, unreadable release, unresolved name |
-| `estimate` | a labelled prediction; never counted with confirmed findings |
+| `estimate` | a labelled prediction (PREDICT); never counted with confirmed findings, and never scored by RISK |
 
 `unknown` findings are always reported. They are never dropped or counted
 as "no problem".

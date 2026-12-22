@@ -51,6 +51,25 @@ priority for the following sprint; **planned** = in scope, not started.
 * planned: richer static typing in SURFACE (typeshed stubs for return types,
   simple flow analysis through containers).
 
+## Phase 4: Upgrade intelligence (2.0, release candidate 2.0.0rc1)
+
+Implemented on the `samanta-2.0` branch, tested and documented; not yet
+released. Design: [design/samanta-2.0-blueprint.md](design/samanta-2.0-blueprint.md).
+
+* BREAK, DEPENDENCY GRAPH, COVERAGE (M1, M2) ([break.md](break.md),
+  [graph.md](graph.md), [coverage.md](coverage.md))
+* SECURITY, RISK, ADVISOR, AUTO-FIX, REGRESSION, CHANGE-MAP, ECOSYSTEM,
+  PREDICT, and the UPGRADE pipeline (M3–M8)
+* Agent interface and a read-only MCP server ([agent.md](agent.md),
+  [mcp.md](mcp.md))
+* **next** (before 2.0.0 final): the 12-combination CI run on this code,
+  including macOS.
+* planned: ADVISOR's `tested` level, which means installing a candidate in a
+  throwaway environment and running the project's tests or replaying its
+  tapes. This is the same mechanism as floor confirmation above.
+* planned: `poetry.lock` / `Pipfile.lock` in the graph; an MCP HTTP
+  transport.
+
 ## Known gaps to revisit
 
 * Operator dunders (`__eq__`, `__lt__`, `__getitem__`, ...) and properties are

@@ -7,8 +7,23 @@ commands, whose definitions stay in ``cli.py`` unchanged.
 
 from __future__ import annotations
 
-from samanta.commands import agent, breaking, coverage, graph
+from samanta.commands import (
+    advise,
+    agent,
+    breaking,
+    changes,
+    coverage,
+    ecosystem,
+    fix,
+    graph,
+    mcp,
+    predict,
+    regression,
+    risk,
+    security,
+    upgrade,
+)
 
-COMMANDS = (breaking, graph, coverage, agent)
+COMMANDS = (breaking, graph, coverage, security, changes, regression, ecosystem, predict, risk, advise, fix, upgrade, agent, mcp)
 
 __all__ = ["COMMANDS"]

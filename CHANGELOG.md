@@ -4,9 +4,9 @@ All notable changes to SAMANTA are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow PEP 440 and, from 1.0.0, semantic versioning
 (see "Stability" in the README).
 
-## 2.0.0.dev0 (development version, not released)
+## 2.0.0rc1 (release candidate, not released)
 
-Work on the `samanta-2.0` branch towards 2.0.0. Nothing from 1.x is removed;
+The `samanta-2.0` branch: M1 to M8 of the 2.0 blueprint. Nothing from 1.x is removed;
 see [docs/migration-1-to-2.md](docs/migration-1-to-2.md). Tape format stays at
 version 1.
 
@@ -75,7 +75,92 @@ version 1.
 - `[tool.samanta] analysis_exclude` in this repository's own `pyproject.toml`
   for the benchmark projects.
 
+### Added (M3–M8)
+- **SECURITY** (`samanta security`, `samanta.analyze_security`):
+  - known vulnerabilities of the installed (or given) versions, from OSV
+    (`api.osv.dev`, HTTPS) or an imported OSV export (`--import-advisories`,
+    with `--advisories-sha256`), kept in a local SQLite store for offline
+    use;
+  - exposure per vulnerability: `version-affected`, `imported`,
+    `api-referenced` (SURFACE), `runtime-observed` (tapes);
+  - remediation: the lowest fixed release above the installed one, or the
+    reason there is none.
+
+  See [docs/security-intelligence.md](docs/security-intelligence.md).
+- **RISK** (`samanta risk`, `samanta.assess_risk`): a deterministic band per
+  dependency and for the project (LOW, MEDIUM, HIGH, or UNASSESSED without
+  evidence).
+  - Every point cites its findings. Unknowns and estimates are listed and
+    never scored.
+  - Policies `default`, `strict`, `security-first` or a JSON file
+    (`risk_policy` in configuration).
+  - `--compare` against a saved report.
+
+  See [docs/risk.md](docs/risk.md).
+- **ADVISOR** (`samanta advise`, `samanta.advise`):
+  - candidate versions (not yanked) filtered by `Requires-Python`, by
+    other packages' requirements on the dependency, and by advisories. The
+    project's own constraint becomes a migration action, not a rejection;
+  - the best candidates evaluated with BREAK, ECOSYSTEM and RISK;
+  - a verification level per candidate (`tested` is never claimed) and a
+    reason for every rejection.
+
+  See [docs/advisor.md](docs/advisor.md).
+- **AUTO-FIX** (`samanta fix`, `samanta.plan_fixes`, `apply_plan`):
+  - reviewable plans with unified diffs: constraint edits for an upgrade or
+    a security floor, and renames only where a release documents the
+    replacement;
+  - everything else listed as manual with a reason;
+  - `--validate` re-analyses a patched copy;
+  - `--apply` needs confirmation (or `--yes`), checks hashes and paths,
+    writes atomically and keeps a backup for `--restore`.
+
+  See [docs/auto-fix.md](docs/auto-fix.md).
+- **REGRESSION** (`samanta regression`): behaviour changes between two
+  tapes, or a tape and its replay, grouped by dependency. Changes a BREAK
+  finding names are marked as explained. [docs/regression.md](docs/regression.md)
+- **CHANGE-MAP** (`samanta changes`): an upgrade's changes per file and
+  per API, with the release that introduced each.
+  [docs/change-map.md](docs/change-map.md)
+- **ECOSYSTEM** (`samanta ecosystem`): dependency concentration, release
+  activity and the target's own requirements. No health score.
+  **PREDICT** (`samanta predict`): labelled estimates (certainty
+  `estimate`) from stated rules, never scored.
+  [docs/ecosystem-and-predict.md](docs/ecosystem-and-predict.md)
+- **UPGRADE** (`samanta upgrade DIST --to V`, `samanta.plan_upgrade`): every
+  engine for one upgrade, one report. It keeps the current state
+  (`current_vulnerabilities`, `current_state`) apart from the upgrade's
+  risk. [docs/upgrade.md](docs/upgrade.md)
+- **Agent interface:**
+  - `agent inspect --security --advise --changes --regression ...` runs
+    the upgrade engines once;
+  - new queries `risk`, `advice`, `security`, `fixes`, `changes`,
+    `regression`, `ecosystem`, `predict`, and `file PATH` (everything
+    known about one source file);
+  - `not-run` errors for engines that were not run.
+- **MCP server** (`samanta mcp`): the agent queries as MCP tools over stdio
+  (JSON-RPC 2.0, standard library only). It is read-only (`samanta_inspect`
+  only with `--allow-inspect`) and caps response size. Request lines are
+  limited to 1 MiB. [docs/mcp.md](docs/mcp.md)
+- JSON Schemas for every new document kind; every 2.0 document is
+  validated in the tests.
+- Release listings record upload times. Release snapshots record
+  `Requires-Dist` / `Requires-Python` from the archive's metadata
+  (snapshot format 4).
+- Benchmarks:
+  - SECURITY accuracy against the projects' own changelogs;
+  - the token benchmark's baseline now covers every engine report, with
+    `--upgrade-engines`;
+  - performance adds SECURITY, RISK, ECOSYSTEM, MCP and agent queries.
+- `wheel_smoke.py` exercises SECURITY, UPGRADE, RISK, AUTO-FIX, the
+  agent queries and MCP from the installed wheel.
+
 ### Fixed
+- Bounded reads (`read(limit + 1)`) allocated their whole limit up front:
+  200 MB for every release download (FLOOR, BREAK), 50 MB per release
+  listing and 5 MB per source file in an sdist, whatever the real size.
+  They now read in 1 MiB chunks (`releases.read_limited`). This predates
+  2.0; it was found by the 2.0 performance benchmark.
 - SURFACE never bound the names of decorated functions:
   - `@click.group() def cli` followed by `cli.resultcallback()` was
     silently dropped, neither named nor reported as unresolved;
@@ -133,17 +218,20 @@ version 1.
   replay. They match: the receiver is rebuilt.
 
 ### Changed
-- Version `2.0.0.dev0`, so a build from this branch cannot be mistaken for
+- Version `2.0.0rc1`, so a build from this branch cannot be mistaken for
   1.0.0.
+- Classifier "Development Status :: 4 - Beta" while 2.0 is a release
+  candidate (1.0.0 declares "5 - Production/Stable").
+- `samanta.evidence.Finding` has a `data` field (engine-specific details,
+  not part of the id).
 - `samanta.storage.metadata.import_name_index` is no longer an
   `lru_cache`; use `clear_caches()`.
 
 ### Not implemented
-- RISK, ADVISOR, SECURITY, AUTO-FIX, CHANGE-MAP, PREDICT, ECOSYSTEM and
-  REGRESSION (see the blueprint).
-- An MCP server: evaluated and deferred, with the design in
-  [docs/agent.md](docs/agent.md).
 - `poetry.lock` / `Pipfile.lock` in the graph.
+- An MCP HTTP transport, resources and prompts.
+- Running a project's test suite against a candidate version (ADVISOR's
+  `tested` level).
 
 ## 1.0.0 (2026-12-22)
 

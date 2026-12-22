@@ -10,7 +10,7 @@ field, or changing its type, increments ``schema_version``.
 
 :func:`validate` implements the subset of JSON Schema these schemas use
 (``type``, ``enum``, ``const``, ``required``, ``properties``,
-``additionalProperties``, ``items``, ``anyOf``, ``minimum``, ``pattern`` and
+``additionalProperties``, ``items``, ``anyOf``, ``allOf``, ``minimum``, ``pattern`` and
 local ``$ref``), with the standard library only.
 """
 
@@ -61,6 +61,48 @@ DEFS: dict[str, Any] = {
             "observed_calls": {"type": ["integer", "null"], "minimum": 0},
             "limitations": STRINGS,
             "open_questions": STRINGS,
+            "data": {"type": "object", "description": "engine-specific structured detail (e.g. advisory, exposure, remediation, explanation)"},
+        },
+    },
+    "report_finding": {
+        "description": "A finding as engine reports print it: evidence inline, locations as objects.",
+        "type": "object",
+        "required": ["id", "engine", "code", "certainty", "severity", "distribution", "subject", "message", "locations", "evidence", "limitations"],
+        "properties": {
+            "id": FINDING_ID,
+            "engine": {"type": "string"},
+            "code": {"type": "string", "pattern": "[a-z0-9-]+"},
+            "certainty": CERTAINTY,
+            "severity": SEVERITY,
+            "distribution": {"type": "string"},
+            "subject": {"type": "string"},
+            "message": {"type": "string"},
+            "locations": {"type": "array", "items": {"type": "object", "required": ["file", "line"]}},
+            "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+            "limitations": STRINGS,
+            "data": {"type": "object"},
+        },
+    },
+    "risk_dependency": {
+        "type": "object",
+        "required": ["distribution", "band", "score", "confirmed_score", "certainty", "completeness", "assessed", "not_assessed", "factors",
+                     "unknown_findings", "predictions", "explanation"],
+        "properties": {
+            "current_vulnerabilities": {"type": "array", "items": {"type": "string"}},
+            "current_state": {"type": "array", "items": {"type": "string"}},
+            "band": {"enum": ["LOW", "MEDIUM", "HIGH", "UNASSESSED"]},
+            "score": {"type": ["integer", "null"], "minimum": 0},
+            "confirmed_score": {"type": ["integer", "null"], "minimum": 0},
+            "certainty": CERTAINTY,
+            "completeness": {"type": "number", "minimum": 0},
+            "assessed": STRINGS,
+            "not_assessed": STRINGS,
+            "factors": {"type": "array", "items": {"type": "object", "required": ["rule", "dimension", "points", "certainty", "findings", "capped"],
+                                                   "properties": {"points": {"type": "integer", "minimum": 0},
+                                                                  "findings": {"type": "array", "items": FINDING_ID}}}},
+            "unknown_findings": {"type": "array", "items": FINDING_ID},
+            "predictions": {"type": "array", "items": FINDING_ID},
+            "explanation": {"type": "string"},
         },
     },
     "brief": {
@@ -79,6 +121,7 @@ DEFS: dict[str, Any] = {
             "locations": {"type": "array", "items": LOCATION},
             "more_locations": {"type": "integer", "minimum": 1},
             "observed_calls": {"type": ["integer", "null"], "minimum": 0},
+            "data": {"type": "object", "description": "the decisive keys of the finding's data (advisory, exposure, remediation, ...)"},
         },
         "additionalProperties": False,
     },
@@ -252,6 +295,99 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     }, "Output of 'samanta coverage --format json'."),
 }
 
+_FINDINGS = {"type": "array", "items": {"$ref": "#/$defs/report_finding"}}
+_BRIEFS = {"type": "array", "items": {"$ref": "#/$defs/brief"}}
+_REPORT = {"schema_version": {"const": 1}, "samanta_version": {"type": "string"}, "findings": _FINDINGS, "notes": STRINGS}
+
+SCHEMAS.update({
+    "security": _doc("security", ["schema_version", "project", "store", "offline", "summary", "packages", "findings", "limitations", "notes"], {
+        **_REPORT,
+        "summary": {"type": "object", "required": ["packages_checked", "packages_without_data", "vulnerabilities", "by_exposure"]},
+        "packages": {"type": "array", "items": {"type": "object", "required": ["distribution", "version", "source", "fetched", "advisories", "vulnerable"]}},
+        "limitations": STRINGS,
+    }, "Output of 'samanta security --format json'."),
+    "change-map": _doc("change-map", ["schema_version", "distribution", "from", "to", "summary", "changes", "metadata", "files", "timeline", "findings"], {
+        **_REPORT,
+        "changes": {"type": "array", "items": {"type": "object", "required": ["api", "kind", "breaking", "determination"],
+                                               "properties": {"breaking": {"type": "boolean"}, "locations": {"type": "array", "items": LOCATION},
+                                                              "determination": {"enum": ["confirmed", "stepwise", "undetermined"]}}}},
+        "metadata": {"type": "array", "items": {"type": "object", "required": ["kind", "name", "old", "new"]}},
+        "files": {"type": "object", "additionalProperties": STRINGS, "description": "file -> the changed APIs it uses"},
+        "timeline": {"type": "object", "additionalProperties": STRINGS},
+    }, "Output of 'samanta changes --format json'."),
+    "regression": _doc("regression", ["schema_version", "baseline", "candidate", "mode", "summary", "package_changes", "findings", "limitations"], {
+        **_REPORT,
+        "summary": {"type": "object", "required": ["calls_compared", "matched", "not_compared", "regressions", "explained", "unexplained"]},
+        "limitations": STRINGS,
+    }, "Output of 'samanta regression --format json'."),
+    "ecosystem": _doc("ecosystem", ["schema_version", "project", "concentration", "shared", "activity", "targets", "findings", "limitations"], {
+        **_REPORT,
+        "activity": {"type": "array", "items": {"type": "object", "required": ["distribution", "releases", "latest", "source"]}},
+        "targets": {"type": "array", "items": {"type": "object", "required": ["distribution", "version", "blocked_by", "declared_excludes"]}},
+        "limitations": STRINGS,
+    }, "Output of 'samanta ecosystem --format json'."),
+    "predict": _doc("predict", ["schema_version", "distribution", "from", "to", "estimates", "findings", "disclaimer"], {
+        **_REPORT,
+        "findings": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/report_finding"}, {"properties": {"certainty": {"const": "estimate"}}}]}},
+        "disclaimer": {"type": "string"},
+    }, "Output of 'samanta predict --format json': every finding is an estimate."),
+    "risk": _doc("risk", ["schema_version", "model", "policy", "project", "dependencies"], {
+        **_REPORT,
+        "model": {"type": "string"},
+        "policy": {"type": "object", "required": ["name", "thresholds"]},
+        "project": {"type": "object", "required": ["band", "score", "driven_by", "explanation"]},
+        "dependencies": {"type": "array", "items": {"$ref": "#/$defs/risk_dependency"}},
+    }, "Output of 'samanta risk --format json'."),
+    "advice": _doc("advice", ["schema_version", "policy", "python", "levels", "advice", "findings", "disclaimer"], {
+        **_REPORT,
+        "levels": {"const": ["resolvable", "api-compatible", "replayed"]},
+        "advice": {"type": "array", "items": {"type": "object", "required": ["distribution", "installed", "recommended", "rejected", "reasons", "unresolved"],
+                                              "properties": {"recommended": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["version", "level"],
+                                                  "properties": {"level": {"enum": ["resolvable", "api-compatible", "replayed", None]}}}]}}}},
+        "disclaimer": {"type": "string"},
+    }, "Output of 'samanta advise --format json'. No level means 'safe'; 'tested' is never set."),
+    "fix-plan": _doc("fix-plan", ["schema_version", "id", "created", "summary", "fixes", "manual", "hashes", "applied"], {
+        "schema_version": {"const": 1},
+        "id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+        "fixes": {"type": "array", "items": {"type": "object", "required": ["id", "kind", "title", "explanation", "status", "files", "edits"],
+                                             "properties": {"kind": {"enum": ["constraint", "rename"]}, "status": {"enum": ["proposed", "conflict"]}}}},
+        "manual": {"type": "array", "items": {"type": "object", "required": ["subject", "reason"]}},
+        "applied": {"const": False},
+    }, "Output of 'samanta fix --format json' (also .samanta/fixes/<id>/plan.json). A plan never changes files by itself."),
+    "upgrade": _doc("upgrade", ["schema_version", "distribution", "installed", "target", "verification_level", "risk", "stages", "summary", "findings",
+                                "fix_plan", "disclaimer"], {
+        **_REPORT,
+        "verification_level": {"enum": ["resolvable", "api-compatible", "replayed", None]},
+        "risk": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/risk_dependency"}]},
+        "stages": {"type": "object"},
+        "disclaimer": {"type": "string"},
+    }, "Output of 'samanta upgrade --format json'."),
+    "agent-risk": _doc("agent-risk", ["model", "policy"], {
+        "project": {"type": "object"},
+        "dependencies": {"type": "array"},
+        "dependency": {"$ref": "#/$defs/risk_dependency"},
+        "factor_findings": _BRIEFS, "unknown": _BRIEFS, "predictions": _BRIEFS,
+        "evidence": {"$ref": "#/$defs/evidence_table"},
+        **FRESHNESS,
+    }, "The project's risk, or one dependency's with the findings behind every factor."),
+    "agent-advice": _doc("agent-advice", ["policy", "python", "disclaimer", "advice"], {"notes": STRINGS, **FRESHNESS},
+                         "ADVISOR's recommendations (a list), or one dependency's full advice (an object)."),
+    "agent-security": _doc("agent-security", ["summary", "store", "packages", "findings", "limitations"], {
+        "findings": _BRIEFS, "limitations": STRINGS, **FRESHNESS}, "Known vulnerabilities, brief, with exposure and remediation."),
+    "agent-fixes": _doc("agent-fixes", ["id", "summary", "fixes", "manual", "apply"], {"apply": {"type": "string"}, **FRESHNESS},
+                        "The saved fix plan in short; the diff is in .samanta/fixes/<id>/changes.patch."),
+    "agent-changes": _doc("agent-changes", ["distribution", "from", "to", "summary", "total", "changes", "next_cursor"], {
+        "total": {"type": "integer", "minimum": 0}, "next_cursor": NULLABLE_STRING, **FRESHNESS}, "A page of one upgrade's CHANGE-MAP."),
+    "agent-regression": _doc("agent-regression", ["baseline", "candidate", "summary", "findings"], {"findings": _BRIEFS, **FRESHNESS},
+                             "Behaviour regressions between two recordings."),
+    "agent-ecosystem": _doc("agent-ecosystem", ["findings", "limitations"], {"findings": _BRIEFS, **FRESHNESS},
+                            "Concentration, activity and target constraints."),
+    "agent-predict": _doc("agent-predict", ["distribution", "from", "to", "disclaimer", "estimates"], {"estimates": _BRIEFS, **FRESHNESS},
+                          "Estimates for one upgrade."),
+    "agent-file": _doc("agent-file", ["file", "findings", "apis", "unresolved"], {"findings": _BRIEFS, **FRESHNESS},
+                       "Everything known about one source file."),
+})
+
 KINDS = tuple(sorted(SCHEMAS))
 
 _TYPES: dict[str, Any] = {
@@ -288,6 +424,8 @@ def _check(value: Any, node: dict[str, Any], root: dict[str, Any], path: str, er
         _check(value, root["$defs"][ref[len("#/$defs/"):]], root, path, errors)
         return
     where = path or "/"
+    for option in node.get("allOf", []):
+        _check(value, option, root, path, errors)
     if "anyOf" in node:
         if not any(not _collect(value, option, root, path) for option in node["anyOf"]):
             errors.append(f"{where}: matches none of the allowed forms")

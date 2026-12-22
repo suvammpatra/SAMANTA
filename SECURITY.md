@@ -5,6 +5,7 @@
 | Version | Supported |
 | --- | --- |
 | 1.x (latest minor release) | yes |
+| 2.0 release candidates (`2.0.0rcN`) | until 2.0.0, by a new candidate |
 | 0.x development versions | no |
 
 Security fixes are released as 1.x patch releases.
@@ -54,5 +55,37 @@ container or virtual machine with no credentials and no network.
 
 Secret redaction in tapes is heuristic: review tapes before sharing them.
 
+### 2.0 additions
+
+* **Advisory data** (SECURITY) is untrusted input:
+  - it is fetched over HTTPS only, with size and page caps;
+  - imported files, directories and zips are checked against size, member
+    count and compression-ratio limits before they are read, and are
+    never extracted;
+  - `--advisories-sha256` pins an import file;
+  - text is stripped of control characters before display;
+  - SQL is parameterized.
+
+  Online checks send the project's distribution names (not versions,
+  sources or paths) to `api.osv.dev`.
+* **AUTO-FIX is the only part of SAMANTA that writes project files.**
+  Nothing is written without `--apply` and a confirmation (or `--yes`).
+  Before writing, it checks:
+  - that the plan was not applied already;
+  - that every path is relative, inside the project and not a symbolic
+    link;
+  - that every file still has the content the plan was made from.
+
+  Files are replaced atomically through an exclusively created temporary
+  file, and backups allow `--restore`.
+* **The MCP server is read-only.** Analysis runs only with
+  `--allow-inspect`. Requests are line-limited (1 MiB), and responses are
+  capped (`--max-bytes`). A malformed or deeply nested message is an error
+  answer and never ends the session.
+* No 2.0 engine imports or executes analysed code, release archives or
+  advisory content. REGRESSION's `--replay` replays a tape, with the replay
+  caveats above.
+
 Details: [docs/replay-safety.md](docs/replay-safety.md),
-[docs/limitations.md](docs/limitations.md), [docs/audit-0.2.md](docs/audit-0.2.md).
+[docs/limitations.md](docs/limitations.md), [docs/audit-0.2.md](docs/audit-0.2.md),
+[docs/architecture.md](docs/architecture.md#security-notes).

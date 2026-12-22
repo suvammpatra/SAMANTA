@@ -23,7 +23,10 @@ from samanta.evidence import CERTAINTIES, SEVERITIES
 BRIEF_LOCATIONS = 3
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 500
-ENGINES = ("graph", "coverage", "break", "floor")
+ENGINES = ("graph", "coverage", "break", "floor", "security", "ecosystem", "change-map", "predict", "regression", "advisor", "risk")
+#: ``data`` keys a brief record keeps: the few that decide what to do (the rest via ``show``).
+BRIEF_DATA = ("advisory", "aliases", "fixed_versions", "exposure", "reachability", "remediation", "explanation", "band", "score",
+              "value", "recommended")
 
 
 def _brief(record: dict[str, Any]) -> dict[str, Any]:
@@ -34,6 +37,9 @@ def _brief(record: dict[str, Any]) -> dict[str, Any]:
         out["more_locations"] = len(locations) - BRIEF_LOCATIONS
     if "observed_calls" in record:
         out["observed_calls"] = record["observed_calls"]
+    data = {k: record["data"][k] for k in BRIEF_DATA if k in record.get("data", {})}
+    if data:
+        out["data"] = data
     return out
 
 
@@ -67,6 +73,7 @@ def summary(state: dict[str, Any], *, top: int = 5, check_stale: bool = True) ->
             "break": [{k: run.get(k) for k in ("distribution", "from", "to")} | {"findings": len(run.get("finding_ids", []))} for run in state["engines"]["break"]],
             "floor": None if state["engines"]["floor"] is None else state["engines"]["floor"]["dependencies"],
             "tapes": len(state["inputs"]["tapes"]),
+            **{key: state["engines"][key] for key in ("security", "risk", "advice", "regression", "fixes") if state["engines"].get(key) is not None},
         },
         "findings": {
             "total": len(findings),
@@ -269,4 +276,178 @@ def export(state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
-__all__ = ["coverage", "dependency", "export", "findings", "graph", "show", "summary"]
+# ---------------------------------------------------------------------------
+# Upgrade intelligence: RISK, ADVISOR, SECURITY, AUTO-FIX, CHANGE-MAP, REGRESSION, ECOSYSTEM, PREDICT
+# ---------------------------------------------------------------------------
+
+_HOW_TO_RUN = {
+    "risk": "samanta agent inspect (RISK always runs; give --break DIST for API evidence)",
+    "advice": "samanta agent inspect --advise [DIST]",
+    "security": "samanta agent inspect --security",
+    "fixes": "samanta agent inspect --break DIST --fixes",
+    "changes": "samanta agent inspect --break DIST --changes",
+    "regression": "samanta agent inspect --regression BASELINE CANDIDATE",
+    "ecosystem": "samanta agent inspect (ECOSYSTEM always runs; --activity adds release activity)",
+    "predict": "samanta agent inspect --break DIST",
+}
+
+
+def _section(state: dict[str, Any], key: str) -> Any:
+    if state.get(key) is None:
+        raise AgentError("not-run", f"the saved state has no {key} result", _HOW_TO_RUN[key])
+    return state[key]
+
+
+def _by_id(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {r["id"]: r for r in state["findings"]}
+
+
+def _briefs(state: dict[str, Any], ids: list[str]) -> list[dict[str, Any]]:
+    table = _by_id(state)
+    return [_brief(table[i]) for i in ids if i in table]
+
+
+def _known(state: dict[str, Any], name: str, entries: list[str]) -> str:
+    key = canonicalize_name(name)
+    if key not in entries:
+        raise AgentError("unknown-dependency", f"no result for {name}", f"results exist for: {', '.join(entries[:30]) or 'none'}")
+    return key
+
+
+def risk(state: dict[str, Any], dependency: str | None = None, *, evidence: bool = False) -> dict[str, Any]:
+    """The project's band, or one dependency's: score, every factor with its findings, unknowns and predictions (the "why")."""
+    doc = _section(state, "risk")
+    deps = {d["distribution"]: d for d in doc["dependencies"]}
+    if dependency is None:
+        return {"kind": "agent-risk", "model": doc["model"], "policy": doc["policy"], "project": doc["project"],
+                "dependencies": [{k: d[k] for k in ("distribution", "band", "score", "certainty", "completeness")} for d in doc["dependencies"]],
+                "comparison": doc.get("comparison")}
+    key = _known(state, dependency, sorted(deps))
+    entry = deps[key]
+    ids = [i for f in entry["factors"] for i in f["findings"]]
+    out = {"kind": "agent-risk", "model": doc["model"], "policy": doc["policy"], "dependency": entry,
+           "factor_findings": _briefs(state, ids), "unknown": _briefs(state, entry["unknown_findings"]),
+           "predictions": _briefs(state, entry["predictions"])}
+    if evidence:
+        table = _by_id(state)
+        out["evidence"] = _with_evidence([table[i] for i in ids if i in table], state)
+    return out
+
+
+def advice(state: dict[str, Any], dependency: str | None = None) -> dict[str, Any]:
+    """ADVISOR: the recommendation per dependency, or one dependency's full advice (alternatives and every rejection)."""
+    doc = _section(state, "advice")
+    entries = {a["distribution"]: a for a in doc["advice"]}
+    if dependency is None:
+        return {"kind": "agent-advice", "policy": doc["policy"], "python": doc["python"], "disclaimer": doc["disclaimer"],
+                "advice": [{"distribution": a["distribution"], "installed": a["installed"],
+                            "recommended": (a["recommended"] or {}).get("version"), "level": (a["recommended"] or {}).get("level"),
+                            "band": (a["recommended"] or {}).get("risk", {}).get("band"), "rejected": len(a["rejected"]),
+                            "unresolved": len(a["unresolved"])} for a in doc["advice"]],
+                "notes": doc["notes"]}
+    key = _known(state, dependency, sorted(entries))
+    return {"kind": "agent-advice", "policy": doc["policy"], "python": doc["python"], "disclaimer": doc["disclaimer"], "advice": entries[key]}
+
+
+def security(state: dict[str, Any], dependency: str | None = None, *, exposure: str | None = None) -> dict[str, Any]:
+    """SECURITY: vulnerabilities (brief, with advisory, exposure, fixed versions and remediation) and the data's freshness."""
+    from samanta.upgrade.security import EXPOSURES
+
+    doc = _section(state, "security")
+    if exposure is not None and exposure not in EXPOSURES:
+        raise AgentError("invalid-argument", f"unknown exposure {exposure!r}", f"one of: {', '.join(EXPOSURES)}")
+    records = [r for r in state["findings"] if r["engine"] == "security"]
+    if dependency:
+        key = canonicalize_name(dependency)
+        records = [r for r in records if r["distribution"] == key]
+    if exposure:
+        records = [r for r in records if r.get("data", {}).get("exposure") == exposure]
+    packages = doc["packages"] if not dependency else [p for p in doc["packages"] if p["distribution"] == canonicalize_name(dependency)]
+    return {"kind": "agent-security", "summary": doc["summary"], "store": doc["store"], "packages": packages,
+            "findings": [_brief(r) for r in records], "limitations": doc["limitations"]}
+
+
+def fixes(state: dict[str, Any]) -> dict[str, Any]:
+    """AUTO-FIX: the saved plan's id, its fixes (titles and status) and the manual items. The diff is in the plan directory."""
+    doc = _section(state, "fixes")
+    return {"kind": "agent-fixes", **doc,
+            "apply": f"review .samanta/fixes/{doc['id']}/changes.patch, then: samanta fix --apply {doc['id']} (asks for confirmation)"}
+
+
+def changes(state: dict[str, Any], dependency: str, *, file: str | None = None, limit: int = DEFAULT_LIMIT, cursor: str | None = None) -> dict[str, Any]:
+    """CHANGE-MAP for one upgrade: the API changes that touch the project's usage, paginated, optionally for one file."""
+    docs = {d["distribution"]: d for d in _section(state, "changes")}
+    key = _known(state, dependency, sorted(docs))
+    if not 1 <= limit <= MAX_LIMIT:
+        raise AgentError("invalid-argument", f"limit must be between 1 and {MAX_LIMIT}", "")
+    doc = docs[key]
+    items = doc["changes"]
+    wanted = file.replace("\\", "/").strip("/") if file else None
+    if wanted:
+        items = [c for c in items if any(loc.rpartition(":")[0] == wanted for loc in c.get("locations", []))]
+    tag = _page_tag(state, [key, wanted, "changes"])
+    offset = _offset(cursor, tag)
+    page = items[offset:offset + limit]
+    more = offset + limit < len(items)
+    return {"kind": "agent-changes", "distribution": key, "from": doc["from"], "to": doc["to"], "summary": doc["summary"],
+            "metadata": doc["metadata"], "total": len(items), "changes": page,
+            "next_cursor": f"{offset + limit}.{tag}" if more else None, "timeline": doc["timeline"], "files": doc["files"]}
+
+
+def regression(state: dict[str, Any], dependency: str | None = None) -> dict[str, Any]:
+    """REGRESSION: behaviour changes between two recordings, mapped to dependencies and explained (or not) by BREAK."""
+    doc = _section(state, "regression")
+    records = [r for r in state["findings"] if r["engine"] == "regression"]
+    if dependency:
+        key = canonicalize_name(dependency)
+        records = [r for r in records if r["distribution"] == key]
+    return {"kind": "agent-regression", "baseline": doc["baseline"], "candidate": doc["candidate"], "summary": doc["summary"],
+            "package_changes": doc["package_changes"], "findings": [_brief(r) for r in records], "limitations": doc["limitations"]}
+
+
+def ecosystem(state: dict[str, Any], dependency: str | None = None) -> dict[str, Any]:
+    """ECOSYSTEM: concentration, shared dependencies, release activity (when collected) and upgrade-target constraints."""
+    doc = _section(state, "ecosystem")
+    records = [r for r in state["findings"] if r["engine"] == "ecosystem"]
+    if dependency is None:
+        return {"kind": "agent-ecosystem", "concentration": doc["concentration"][:10], "shared": dict(list(doc["shared"].items())[:10]),
+                "activity": doc["activity"], "findings": [_brief(r) for r in records], "limitations": doc["limitations"]}
+    key = canonicalize_name(dependency)
+    return {"kind": "agent-ecosystem", "distribution": key,
+            "concentration": [c for c in doc["concentration"] if c.get("distribution") == key],
+            "activity": [a for a in doc["activity"] if a.get("distribution") == key],
+            "targets": [t for t in doc["targets"] if t.get("distribution") == key],
+            "findings": [_brief(r) for r in records if r["distribution"] == key], "limitations": doc["limitations"]}
+
+
+def predict(state: dict[str, Any], dependency: str) -> dict[str, Any]:
+    """PREDICT: the estimates for one upgrade (every one labelled an estimate, with its basis)."""
+    docs = {d["distribution"]: d for d in _section(state, "predict")}
+    key = _known(state, dependency, sorted(docs))
+    doc = docs[key]
+    return {"kind": "agent-predict", "distribution": key, "from": doc["from"], "to": doc["to"], "disclaimer": doc["disclaimer"],
+            "estimates": _briefs(state, doc["finding_ids"]), "notes": doc["notes"]}
+
+
+def file(state: dict[str, Any], path: str) -> dict[str, Any]:
+    """Everything about one source file: its findings (all engines), the dependency APIs it uses and its unresolved references."""
+    wanted = path.replace("\\", "/").strip("/")
+    if not wanted:
+        raise AgentError("invalid-argument", "give a project-relative file path", "")
+    records = [r for r in state["findings"] if any(loc.rpartition(":")[0] == wanted for loc in r["locations"])]
+    apis, unresolved = [], []
+    for dep in state["coverage"]["dependencies"]:
+        for api in dep["apis"]:
+            lines = [loc for loc in api["locations"] if loc.rpartition(":")[0] == wanted]
+            if lines:
+                apis.append({"distribution": dep["distribution"], "api": api["api"], "class": api["class"], "locations": lines[:BRIEF_LOCATIONS]})
+        unresolved += [u for u in dep.get("unresolved", []) if u["location"].rpartition(":")[0] == wanted]
+    if not records and not apis and not unresolved:
+        raise AgentError("unknown-file", f"nothing is known about {path}", "paths are project-relative with '/' separators, e.g. src/app.py")
+    return {"kind": "agent-file", "file": wanted, "findings": [_brief(r) for r in records], "apis": apis, "unresolved": unresolved}
+
+
+__all__ = [
+    "advice", "changes", "coverage", "dependency", "ecosystem", "export", "file", "findings", "fixes", "graph", "predict",
+    "regression", "risk", "security", "show", "summary",
+]

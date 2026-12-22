@@ -10,23 +10,37 @@ its limits are. Every claim about behaviour here is backed by a test in
 samanta/
   __init__.py              public API (lazy): record, Recorder, replay, compare, load_tape, Tape,
                            analyze_surface, analyze_floor; (2.0) analyze_break, build_graph,
-                           analyze_coverage, inspect_project
+                           analyze_coverage, inspect_project, analyze_security, analyze_changes,
+                           analyze_regression, analyze_ecosystem, predict_upgrade, assess_risk, advise,
+                           plan_fixes, apply_plan, plan_upgrade
   __main__.py              python -m samanta
   cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare, surface, floor);
                            registers the 2.0 commands from commands/
   config.py                samanta.toml / [tool.samanta] loading and validation
   reporting.py             text, JSON summaries and JUnit XML for the 1.x commands
   evidence.py              (2.0) Finding / Evidence / Location: the evidence model shared by the intelligence engines
-  schemas.py               (2.0) JSON Schemas of the agent, graph, coverage and error documents; a stdlib validator
-  commands/                (2.0) one module per new CLI command (break, graph, coverage, agent)
-  reports/                 (2.0) text formatters for the new commands
+  schemas.py               (2.0) JSON Schemas of every 2.0 document; a stdlib validator
+  commands/                (2.0) one module per new CLI command (break, graph, coverage, security, changes, regression,
+                           ecosystem, predict, risk, advise, fix, upgrade, agent, mcp); _common.py shared options
+  reports/                 (2.0) text formatters for the new commands (intelligence.py: the upgrade engines)
   upgrade/
     coverage.py            (2.0) COVERAGE: SURFACE x tapes x BREAK x graph, per-API classification and metrics
+    security.py            (2.0) SECURITY: installed (or given) versions x OSV advisories, exposure, remediation
+    change_map.py          (2.0) CHANGE-MAP: per-file / per-API map of an upgrade's changes, release that introduced each
+    regression.py          (2.0) REGRESSION: tape-vs-tape (or replay) behaviour changes by dependency, explained by BREAK
+    ecosystem.py           (2.0) ECOSYSTEM: concentration, release activity, target constraints (no health score)
+    predict.py             (2.0) PREDICT: labelled estimates (certainty "estimate"), never scored
+    risk.py                (2.0) RISK: deterministic, explained bands from findings; policies; history comparison
+    advisor.py             (2.0) ADVISOR: candidate versions, filters, evaluation (BREAK/ECOSYSTEM/RISK), verification levels
+    fix.py                 (2.0) AUTO-FIX: edit plans, unified diffs, validation on a copy, approved apply, backup/restore
+    plan.py                (2.0) the upgrade pipeline: every engine for one upgrade, one report
   agent/
     state.py               (2.0) inspect_project: runs the engines, builds the saved state (findings, evidence table,
                            reuse keys, staleness); FLOOR adapter to findings; AgentError
     query.py               (2.0) read-only queries over a saved state: summary, findings (paginated), show, dependency,
-                           graph, coverage, export
+                           graph, coverage, export, risk, advice, security, fixes, changes, regression, ecosystem,
+                           predict, file
+    mcp.py                 (2.0) MCP server (JSON-RPC 2.0 over stdio, standard library only) over the same queries
   core/
     instrumentation.py     import hook, attribute wrapping, caller-frame classification, wrapper trampoline
     recorder.py            Recorder: call records, tape construction
@@ -46,6 +60,7 @@ samanta/
     api_diff.py            (2.0) API DIFF: public-API and signature diff of two snapshots, as data
     breaking.py            (2.0) BREAK: API DIFF mapped onto the project's SURFACE usage, as findings
     graph.py               (2.0) DEPENDENCY GRAPH: declared / installed / resolved / inferred edges, problems, queries
+    advisories.py          (2.0) OSV advisories: parsing, range evaluation, CVSS v3 scoring, alias groups, SQLite store
   storage/
     tape.py                tape file format, atomic save, lookup
     metadata.py            environment and package-version metadata
@@ -66,10 +81,13 @@ Deviations from the originally suggested layout, and why:
   side-effect policy and process isolation are independent of the replay
   algorithm and are tested separately.
 * `reporting.py` keeps all text formatting out of the engine modules.
-* SQLite is used in exactly one place: FLOOR's cache of release listings and
-  parsed API snapshots (`releases.ApiCache`). That is persistent indexing
-  across runs, keyed by distribution, version and import roots. Tapes remain
-  single JSON files.
+* SQLite is used in two places, both persistent indexes across runs:
+  - FLOOR's cache of release listings and parsed API snapshots
+    (`releases.ApiCache`), keyed by distribution, version and import roots;
+  - in 2.0, the advisory store (`advisories.AdvisoryStore`), keyed by
+    advisory id and package.
+
+  Every query is parameterized. Tapes remain single JSON files.
 
 ## Recording pipeline
 
@@ -578,6 +596,49 @@ What exists so far:
   return annotations (`Symbol.returns_callable`, snapshot format 3), so
   `@lib.group() def cli` makes `cli` an instance of `X`.
 
+### M3–M8: the upgrade engines
+
+```
+ SURFACE + GRAPH + COVERAGE + BREAK (M1/M2)       OSV / imported exports ──► advisory store (SQLite)
+        │                                                                          │
+        ├──► CHANGE-MAP   (BREAK per release step: which release introduced each change)
+        ├──► SECURITY  ◄───────────────────────────────────────────────────────────┘
+        ├──► ECOSYSTEM    (graph + release listings + target metadata)
+        ├──► REGRESSION   (two tapes, or tape vs replay; explained by BREAK findings)
+        ├──► PREDICT      (labelled estimates)
+        ▼
+      RISK  (findings in, explained band out; a policy changes the scoring, never the evidence)
+        │
+        ├──► ADVISOR      (candidates filtered by Python, constraints and advisories; then BREAK, ECOSYSTEM, RISK)
+        └──► AUTO-FIX     (edit plans from BREAK and SECURITY evidence; applied only on explicit approval)
+
+ plan.py runs them for one upgrade; agent/state.py runs them for a whole project, once, and saves the result.
+```
+
+* **Every engine consumes and produces findings.** RISK reads only
+  findings, plus which dimensions had evidence. So any engine's results,
+  including those loaded from a saved agent state, can be scored again
+  under another policy without re-running the analysis
+  (`samanta risk --policy strict`).
+* **Upgrade mode keeps "now" and "after" apart.**
+  - SECURITY runs twice: the baseline version's findings are listed as
+    `current_vulnerabilities`, and the target's (`ADVISORY@VERSION`,
+    `data.candidate`) are scored.
+  - Graph facts about the current environment are listed as
+    `current_state`, not scored.
+* **No score without evidence.** A dependency with no evidence in a scored
+  dimension is `UNASSESSED`. Estimates and unknowns add no points.
+* **Writes are isolated.**
+  - AUTO-FIX planning writes only `.samanta/fixes/<id>/`.
+  - `stage_plan` checks a plan (not applied before, paths inside the
+    project, no symbolic links, unchanged hashes) without writing.
+    `apply_plan` requires `approved=True`, backs files up, and replaces each
+    file atomically through an exclusively created temporary file.
+  - `restore_backup` refuses to discard later edits unless forced.
+* **MCP is an adapter, not an engine.** `agent/mcp.py` maps tools onto the
+  same query functions. It adds argument validation, a response size cap,
+  bounded line reads and JSON-RPC errors. It uses no third-party SDK.
+
 ## Security notes
 
 * Tapes contain argument and return values. Redaction (by name and by value,
@@ -595,3 +656,13 @@ What exists so far:
   [audit-0.2.md](audit-0.2.md).
 * `--tape NAME` accepts plain file names only (`[A-Za-z0-9_][A-Za-z0-9._-]*`),
   so a name cannot point outside the tape directory.
+* (2.0) Advisory data is untrusted input:
+  - It is fetched over HTTPS only, with size and page caps.
+  - Imports have file, member, total-size and compression-ratio limits,
+    enforced before reading. Archive members never become paths.
+  - Text is stripped of control characters before display.
+  - SQL is parameterized.
+* (2.0) Hostile tape text cannot cause super-linear regex matching. Version
+  pins in tape metadata are parsed with a bounded, anchored pattern.
+* (2.0) AUTO-FIX is the only part of SAMANTA that writes project files, and
+  only after explicit approval. See [auto-fix.md](auto-fix.md).

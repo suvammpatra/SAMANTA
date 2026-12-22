@@ -20,14 +20,42 @@ $ samanta agent schema agent-findings   # one schema
 | `agent-dependency` | `samanta agent dependency` |
 | `agent-graph` | `samanta agent graph` |
 | `agent-coverage` | `samanta agent coverage` |
+| `agent-risk` | `samanta agent risk [DIST]` |
+| `agent-advice` | `samanta agent advice [DIST]` |
+| `agent-security` | `samanta agent security` |
+| `agent-fixes` | `samanta agent fixes` |
+| `agent-changes` | `samanta agent changes DIST`, paginated |
+| `agent-regression` | `samanta agent regression` |
+| `agent-ecosystem` | `samanta agent ecosystem` |
+| `agent-predict` | `samanta agent predict DIST` |
+| `agent-file` | `samanta agent file PATH` |
 | `graph` | `samanta graph --format json` |
 | `coverage` | `samanta coverage --format json` |
+| `security` | `samanta security --format json` |
+| `change-map` | `samanta changes --format json` |
+| `regression` | `samanta regression --format json` |
+| `ecosystem` | `samanta ecosystem --format json` |
+| `predict` | `samanta predict --format json` |
+| `risk` | `samanta risk --format json` |
+| `advice` | `samanta advise --format json` |
+| `fix-plan` | `samanta fix --format json`, and `.samanta/fixes/<id>/plan.json` |
+| `upgrade` | `samanta upgrade --format json` |
 | `error` | every structured error of `samanta agent` (exit code 2) |
 
+The MCP tools return the same documents as the matching `agent` actions, in
+`structuredContent` ([mcp.md](mcp.md)).
+
 Every document has a `kind` field, and the schema for a document is the one
-with that `kind`. The shared definitions (`finding`, `brief`, `evidence`,
-`evidence_table`, `edge`, `node`, `metrics`, `coverage_api` and
-`engine_error`) are in each schema's `$defs`.
+with that `kind`. The shared definitions are in each schema's `$defs`:
+- `finding`, `brief`, `report_finding`, `evidence`, `evidence_table`;
+- `edge`, `node`, `metrics`, `coverage_api`;
+- `engine_error`, `risk_dependency`.
+
+A finding's `data` object holds engine-specific facts, for example
+`exposure` and `remediation` for a vulnerability, or `band` and `score` for
+a risk finding. The brief form keeps only the keys an agent needs to triage
+(`advisory`, `aliases`, `fixed_versions`, `exposure`, `reachability`,
+`remediation`, `explanation`, `band`, `score`, `value`, `recommended`).
 
 The `break`, `surface`, `floor`, `replay`, `comparison` and `recording`
 reports have no JSON Schema yet. Their fields are documented in
@@ -56,6 +84,6 @@ problems = validate(document, schema(document["kind"]))   # [] when valid, else 
 `validate` uses only the standard library. It implements the subset of JSON
 Schema these schemas use: `type`, `enum`, `const`, `required`, `properties`,
 `additionalProperties`, `items`, `anyOf`, `minimum`, `pattern` and local
-`$ref`. Any full draft 2020-12 validator (for example the `jsonschema`
-package) accepts the same schemas. The test suite validates every agent
-output, and the graph and coverage documents, against their schemas.
+`$ref` and `allOf`. Any full draft 2020-12 validator (for example the
+`jsonschema` package) accepts the same schemas. The test suite validates
+every agent output and every 2.0 report document against its schema.

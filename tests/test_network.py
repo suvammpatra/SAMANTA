@@ -52,3 +52,18 @@ def test_packaging_22_removed_the_legacy_classes(tmp_path):
         ("api-removed", "packaging.version.LegacyVersion"),
         ("api-removed", "packaging.specifiers.LegacySpecifier"),
     }
+
+
+def test_osv_knows_the_requests_proxy_authorization_leak(tmp_path):
+    # GHSA-j8r2-6x86-q33q / CVE-2023-32681: requests leaked Proxy-Authorization headers; fixed in 2.31.0 (requests' changelog).
+    from samanta.analyzers.advisories import AdvisoryStore, evaluate, group_aliases
+
+    with AdvisoryStore(tmp_path / "cache") as store:
+        assert store.refresh("requests") > 0
+        advisories = store.for_package("requests")
+    groups = [g for g in group_aliases(advisories) if any("CVE-2023-32681" in a.ids for a in g)]
+    assert groups, "the advisory is missing from OSV"
+    verdicts = [evaluate(adv, "requests", "2.30.0") for adv in groups[0]]
+    assert any(v.affected for v in verdicts)
+    assert any("2.31.0" in v.fixed for v in verdicts)
+    assert not any(evaluate(adv, "requests", "2.31.0").affected for adv in groups[0])
