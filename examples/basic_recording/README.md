@@ -17,9 +17,10 @@ What you should see:
   `Version.__init__` (constructor), `canonicalize_name()`, `SpecifierSet.__init__`
   and `SpecifierSet.contains` (an instance method). The failing
   `parse("not-a-version")` is recorded with its `InvalidVersion` exception.
-* `replay` re-executes the replayable calls against the installed `packaging`
-  and reports `MATCH`. Instance-method calls are `SKIPPED` with the reason
-  (their receiver object cannot be rebuilt in this release).
+* `replay` re-executes the recorded calls against the installed `packaging`
+  and reports `MATCH` for all of them, including the instance-method call
+  `SpecifierSet.contains`: its receiver is rebuilt from the recorded
+  constructor arguments (see "Method calls" in `docs/replay-safety.md`).
 * `Version("1.0") < Version("1.0.post1")` records the two constructors but not
   the `<` comparison: operator dunder methods are not instrumented.
 

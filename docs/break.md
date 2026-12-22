@@ -122,6 +122,7 @@ Certainty and severity are fixed per code:
 | `kind-changed` | possible | medium | e.g. function → class; whether the use still works depends on run-time use |
 | `signature-changed` | possible | medium | breaking signature change of an API the project refers to without a visible call (callback, alias) |
 | `default-changed` | possible | medium | a default the project relies on changed (old and new source text shown) |
+| `keyword-absorbed` | possible | medium | a call passes a keyword the baseline declared as a parameter and the target accepts only through `**kwargs`. The call still binds; whether the library still uses, ignores or rejects the keyword further down is not analysed. Only the calls that pass the keyword are listed |
 | `api-deprecated` | confirmed | low | newly deprecated in the target: `@deprecated(...)` (PEP 702) or a top-level `warnings.warn(..., DeprecationWarning / PendingDeprecationWarning / FutureWarning)` |
 | `api-unverifiable` | unknown | medium | the name cannot be analysed in one release (compiled module without stub, dynamic `__getattr__`, unparsable source) |
 | `call-unverifiable` | unknown | medium | the call's binding cannot be decided (signature-changing decorator, `*args`/`**kwargs` at the call site, overloads) |
@@ -178,6 +179,16 @@ It takes the same keyword arguments as `analyze_floor` (`history`,
 `tapes`), plus `from_version`, `to_version`, `all_changes` and a precomputed
 `surface`. It raises `BreakError` when the analysis cannot run.
 
+`remap` decides which receiver types are used. With `True` (the default when
+no `surface` is given), the project's usage is mapped again against the
+baseline release, so receiver types and re-exports come from the version
+being upgraded from, even when the dependency is not installed. With
+`False`, the given `surface` is checked as it is. `samanta agent inspect`
+passes its SURFACE report with `remap=True`, so the agent and `samanta
+break` give the same findings.
+
+`analyze_break` is also exported as `samanta.analyze_break`.
+
 ## JSON document
 
 `kind: "break"`, `schema_version: 1`, and these fields:
@@ -219,3 +230,14 @@ document, apart from `downloads`.
   shape.
 * **Subclassing:** methods the project overrides or inherits are not
   checked against the new base class signatures.
+* **Keywords passed through `**kwargs`** are not followed into the
+  library. A call to `f(**attrs)` binds whatever keywords it gets, so
+  removing a keyword further down (`option(**attrs)` → `Option(**attrs)` →
+  `Parameter.__init__`) is invisible. Known real case: click 8.1 removed
+  `autocompletion=`, which `click.option(...)` passes through this way
+  ([benchmarks.md](benchmarks.md#accuracy-break)). When the baseline itself
+  declared the keyword, the call is reported as `keyword-absorbed`.
+* **Decorated functions** take the type the decorator's annotations give
+  them. `@click.group() def cli` makes `cli` a `Group`, because `group()`
+  returns `Callable[..., Group]`. A decorator without a usable annotation
+  makes attribute uses of the decorated name unresolved, not guessed.

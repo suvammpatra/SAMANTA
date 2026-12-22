@@ -9,15 +9,24 @@ its limits are. Every claim about behaviour here is backed by a test in
 ```
 samanta/
   __init__.py              public API (lazy): record, Recorder, replay, compare, load_tape, Tape,
-                           analyze_surface, analyze_floor
+                           analyze_surface, analyze_floor; (2.0) analyze_break, build_graph,
+                           analyze_coverage, inspect_project
   __main__.py              python -m samanta
   cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare, surface, floor);
                            registers the 2.0 commands from commands/
   config.py                samanta.toml / [tool.samanta] loading and validation
   reporting.py             text, JSON summaries and JUnit XML for the 1.x commands
   evidence.py              (2.0) Finding / Evidence / Location: the evidence model shared by the intelligence engines
-  commands/                (2.0) one module per new CLI command (break)
+  schemas.py               (2.0) JSON Schemas of the agent, graph, coverage and error documents; a stdlib validator
+  commands/                (2.0) one module per new CLI command (break, graph, coverage, agent)
   reports/                 (2.0) text formatters for the new commands
+  upgrade/
+    coverage.py            (2.0) COVERAGE: SURFACE x tapes x BREAK x graph, per-API classification and metrics
+  agent/
+    state.py               (2.0) inspect_project: runs the engines, builds the saved state (findings, evidence table,
+                           reuse keys, staleness); FLOOR adapter to findings; AgentError
+    query.py               (2.0) read-only queries over a saved state: summary, findings (paginated), show, dependency,
+                           graph, coverage, export
   core/
     instrumentation.py     import hook, attribute wrapping, caller-frame classification, wrapper trampoline
     recorder.py            Recorder: call records, tape construction
@@ -36,6 +45,7 @@ samanta/
     dependency_floor.py    FLOOR: requirements from SURFACE checked against historical snapshots
     api_diff.py            (2.0) API DIFF: public-API and signature diff of two snapshots, as data
     breaking.py            (2.0) BREAK: API DIFF mapped onto the project's SURFACE usage, as findings
+    graph.py               (2.0) DEPENDENCY GRAPH: declared / installed / resolved / inferred edges, problems, queries
   storage/
     tape.py                tape file format, atomic save, lookup
     metadata.py            environment and package-version metadata
@@ -523,6 +533,50 @@ What exists so far:
 * **CLI registry.** New commands live in `samanta/commands/` (`NAME`,
   `add_parser`, `run`). `cli.py` registers them after the 1.x commands, which
   are unchanged.
+
+### M2: graph, coverage and the agent interface
+
+```
+            SURFACE ─────────────┬──────────────► COVERAGE ◄── tapes (RECORD)
+   (source, installed index)     │                   ▲
+                                 ▼                   │ breaking APIs
+         dependency files ──► GRAPH ◄── lock files   │
+         installed metadata ──┘  │              BREAK (per target, re-mapped
+                                 │              against the baseline release)
+                                 ▼                   │
+                     agent state (.samanta/agent/state.json)
+        findings (shared model, stable ids) + evidence table + graph + coverage
+                                 │
+                       query.py (read-only, paginated, schema'd)
+```
+
+* **One SURFACE run feeds everything.** `inspect_project` runs SURFACE once.
+  The graph uses it for `inferred` edges, coverage classifies its APIs, and
+  BREAK starts from it, re-mapping usage against the baseline release
+  (`remap=True`), so it finds exactly what `samanta break` finds.
+* **Findings are the integration contract.** The graph, coverage, BREAK and
+  the FLOOR adapter all emit `evidence.Finding`. The state turns them into
+  records with stable ids, deduplicated evidence ids and a deterministic
+  `next` action per code. Embedded graph and coverage documents refer to
+  findings by id.
+* **Reuse and staleness are keyed on inputs, not on time.**
+  - The input fingerprint (names, sizes and modification times of the
+    sources, dependency and lock files, and tapes) decides staleness.
+  - Together with the SAMANTA version and `SNAPSHOT_FORMAT`, it also decides
+    whether a BREAK run can be reused.
+* **Installed metadata is read lazily.**
+  - The graph looks distributions up by name
+    (`importlib.metadata.distributions(name=...)`) and parses each METADATA
+    once.
+  - The import-name index that SURFACE needs is built from `top_level.txt` /
+    RECORD and cached per environment state (`sys.path` directories'
+    modification time and entry count).
+  - [benchmarks.md](benchmarks.md#performance) has the measurements that
+    led to this.
+* **Decorated names.** SURFACE binds `def f` to what its decorators return,
+  as far as annotations say. The release index records `Callable[..., X]`
+  return annotations (`Symbol.returns_callable`, snapshot format 3), so
+  `@lib.group() def cli` makes `cli` an instance of `X`.
 
 ## Security notes
 

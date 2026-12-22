@@ -9,9 +9,10 @@ Names under "Proposed" are not implemented until the CHANGELOG says so.
 
 | Milestone | State |
 | --- | --- |
-| M0 baseline | 1.0.0 still to be committed on `main`, and the `samanta-2.0` branch created, by the maintainer |
-| M1 evidence model + snapshot format 2 + API DIFF + BREAK | **implemented in the working tree.** 47 new tests; the 417 existing tests unchanged and passing on Windows and Linux, Python 3.11–3.14; real-PyPI check `packaging` 21.3 → 22.0. Deferred until the branch exists, because 1.0.0 changes the same files: the `samanta.analyze_break` export in `samanta/__init__.py`, and the README, CHANGELOG and `docs/api-reference.md` entries. |
-| M2–M8 | not started |
+| M0 baseline | done: 1.0.0 committed on `main` (064557d), tagged `v1.0.0`, published to PyPI; branch `samanta-2.0` created |
+| M1 evidence model + snapshot format 2 + API DIFF + BREAK | done: committed (712dc18); CI passed on the pull request. Its deferred export and README/CHANGELOG/API-reference entries were added with M2 |
+| M2 COVERAGE + DEPENDENCY GRAPH (+ agent interface, schemas, benchmarks) | **implemented in the working tree, not yet committed.** `poetry.lock` and pinned-requirements locks of the original M2 scope are not read (only `uv.lock`, `pylock.toml`); see docs/graph.md. The agent interface, JSON schemas and the three benchmarks were added in this milestone (docs/agent.md, docs/schemas.md, docs/benchmarks.md). MCP evaluated and deferred |
+| M3–M8 (RISK, ADVISOR, SECURITY, AUTO-FIX, CHANGE-MAP, PREDICT, ECOSYSTEM, REGRESSION) | not started |
 
 **Contents**
 

@@ -88,6 +88,7 @@ class Symbol:
     is_async: bool = False
     method_kind: str | None = None  # "staticmethod" | "classmethod" | None
     returns: str | None = None  # dotted name of the return annotation, as written (resolved by the index)
+    returns_callable: str | None = None  # X of a ``Callable[..., X]`` return annotation (decorator factories), as written
     bases: list[str] = field(default_factory=list)
     members: dict[str, Symbol] = field(default_factory=dict)
     enter_returns_self: bool = False
@@ -108,6 +109,8 @@ class Symbol:
             data["method_kind"] = self.method_kind
         if self.returns:
             data["returns"] = self.returns
+        if self.returns_callable:
+            data["returns_callable"] = self.returns_callable
         if self.bases:
             data["bases"] = self.bases
         if self.members:
@@ -131,6 +134,7 @@ class Symbol:
             is_async=bool(data.get("async")),
             method_kind=data.get("method_kind"),
             returns=data.get("returns"),
+            returns_callable=data["returns_callable"] if isinstance(data.get("returns_callable"), str) else None,
             bases=list(data.get("bases", [])),
             members={name: cls.from_dict(m) for name, m in data.get("members", {}).items()},
             enter_returns_self=bool(data.get("enter_returns_self")),
@@ -294,7 +298,7 @@ def _annotation_name(node: ast.AST | None) -> str | None:
             return None
     if isinstance(node, ast.Subscript):  # Optional[X] / Self / list[X]: only Optional-like unwrapping
         base = _dotted(node.value)
-        if base in ("Optional", "typing.Optional") :
+        if base is not None and base.rsplit(".", 1)[-1] == "Optional":  # Optional, typing.Optional, t.Optional
             return _annotation_name(node.slice)
         return None
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):  # X | None
@@ -305,6 +309,23 @@ def _annotation_name(node: ast.AST | None) -> str | None:
             return right
         return None
     return _dotted(node)
+
+
+def _callable_result(node: ast.AST | None) -> str | None:
+    """``X`` of a ``Callable[[...], X]`` / ``Callable[..., X]`` annotation: what calling the returned callable gives."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            node = ast.parse(node.value, mode="eval").body
+        except SyntaxError:
+            return None
+    if not isinstance(node, ast.Subscript):
+        return None
+    base = _dotted(node.value)
+    if base is None or base.rsplit(".", 1)[-1] != "Callable":
+        return None
+    if not isinstance(node.slice, ast.Tuple) or len(node.slice.elts) != 2:
+        return None
+    return _annotation_name(node.slice.elts[1])
 
 
 def _default_text(node: ast.expr | None) -> str | None:
@@ -437,7 +458,7 @@ class _Collector:
         uncertain = any(d not in _TRANSPARENT_DECORATORS for d in decorators)
         symbol = Symbol(
             "function", node.lineno, params=params, signature_uncertain=uncertain, is_async=isinstance(node, ast.AsyncFunctionDef),
-            method_kind=method_kind, returns=_annotation_name(node.returns), deprecated=_deprecation(node.decorator_list, node.body),
+            method_kind=method_kind, returns=_annotation_name(node.returns), returns_callable=_callable_result(node.returns), deprecated=_deprecation(node.decorator_list, node.body),
         )
         if any(d in ("overload", "typing.overload") for d in decorators):
             existing = names.get(node.name)
@@ -608,8 +629,35 @@ class ApiIndex:
         for split in range(len(parts), 0, -1):
             module_name = ".".join(parts[:split])
             if self.has_module(module_name):
+                shadowed = self._shadowing_package(parts, split)
+                if shadowed is not None:  # ``pkg.x`` is what pkg/__init__ binds to x, not the submodule pkg.x
+                    return self._resolve_in_module(".".join(parts[:shadowed]), parts[shadowed:], dotted, hops=0)
                 return self._resolve_in_module(module_name, parts[split:], dotted, hops=0)
         return Resolution(MISSING, dotted, reason=f"no module {parts[0]!r} in {self.source.label}")
+
+    def _shadowing_package(self, parts: list[str], split: int) -> int | None:
+        """The outermost package in ``parts[:split]`` whose namespace binds the next part to something other than that submodule.
+
+        ``from pkg.render import render`` in ``pkg/__init__.py`` replaces the
+        submodule attribute ``pkg.render`` with the function, so ``pkg.render``
+        names the function. A binding that is the submodule itself
+        (``from . import render``) does not shadow it.
+        """
+        for k in range(1, split):
+            package = ".".join(parts[:k])
+            if not self.has_module(package) or self.is_opaque(package):
+                continue
+            info = self.module(package)
+            if info is None or info.error:
+                continue
+            symbol = info.names.get(parts[k])
+            if symbol is None or symbol.kind == "module":
+                continue
+            submodule = f"{package}.{parts[k]}"
+            if symbol.kind == "alias" and symbol.target == submodule:
+                continue
+            return k
+        return None
 
     def _resolve_in_module(self, module_name: str, rest: list[str], full: str, hops: int) -> Resolution:
         if not rest:
@@ -745,12 +793,19 @@ class ApiIndex:
     def return_type(self, resolution: Resolution) -> str | None:
         """Dotted class name a function returns (its annotation), resolved in its module, if that is a class here."""
         symbol = resolution.symbol
-        if symbol is None or not symbol.returns or resolution.canonical is None:
+        return self._annotated_class(resolution, symbol.returns if symbol is not None else None)
+
+    def callable_return_type(self, resolution: Resolution) -> str | None:
+        """For a function annotated ``-> Callable[..., X]`` (a decorator factory): the class ``X``, if it is a class here."""
+        symbol = resolution.symbol
+        return self._annotated_class(resolution, symbol.returns_callable if symbol is not None else None)
+
+    def _annotated_class(self, resolution: Resolution, annotation: str | None) -> str | None:
+        if not annotation or resolution.canonical is None:
             return None
         module_name = _defining_module(self, resolution.canonical)
         if module_name is None:
             return None
-        annotation = symbol.returns
         if annotation in ("Self", "typing.Self", "typing_extensions.Self") and resolution.owner_class:
             return resolution.owner_class
         candidate = self._qualify_base(annotation, module_name)

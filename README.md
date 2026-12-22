@@ -97,6 +97,22 @@ when they find differences or a too-low floor, so they can gate CI. Exit code
 internal SAMANTA error. Every report is also available as JSON
 (`--format json`). Replay and compare can write JUnit XML (`--junit FILE`).
 
+## In development: 2.0
+
+The `samanta-2.0` branch (version `2.0.0.dev0`, not released) adds upgrade
+intelligence on top of the five capabilities. Nothing from 1.x is removed
+([migration guide](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/migration-1-to-2.md)).
+
+| Command | What it does |
+| --- | --- |
+| `samanta break DIST [--from V] [--to V]` | The API changes between two releases that affect *your* code (removed names, calls that no longer bind, changed defaults, deprecations), with file:line locations and a certainty per finding. Releases are parsed, never executed. [break.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/break.md) |
+| `samanta graph [--why DIST]` | The dependency graph: direct and transitive, each edge `declared`, `installed`, `resolved` (lock file) or `inferred`; missing, conflicting, undeclared and duplicate dependencies. [graph.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/graph.md) |
+| `samanta coverage` | Which dependency APIs are used statically, observed at run time, both, or unresolved, and which APIs with breaking changes no recording exercised. Not test coverage. [coverage.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/coverage.md) |
+| `samanta agent inspect / summary / findings / show / dependency ...` | Compact, schema'd JSON for coding agents: inspect once, then ask small questions (one finding with its evidence is about 2-5% of the tokens of the full reports). [agent.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/agent.md) |
+
+Accuracy, token-efficiency and performance measurements, with their
+methodology and limits: [benchmarks.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/benchmarks.md).
+
 ## Commands
 
 | Command | What it does |

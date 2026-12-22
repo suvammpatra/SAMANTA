@@ -1,0 +1,151 @@
+{
+  "case": "pallets",
+  "description": "One known upgrade each of Flask, itsdangerous, Jinja2, MarkupSafe and Werkzeug: removals, a removed keyword hidden behind **kwargs, a changed default, and APIs that did not change.",
+  "targets": [
+    {"distribution": "flask", "from": "2.2.5", "to": "2.3.0"},
+    {"distribution": "itsdangerous", "from": "2.0.1", "to": "2.1.0"},
+    {"distribution": "jinja2", "from": "3.0.3", "to": "3.1.0"},
+    {"distribution": "markupsafe", "from": "2.0.1", "to": "2.1.0"},
+    {"distribution": "werkzeug", "from": "2.3.8", "to": "3.0.0"}
+  ],
+  "items": [
+    {
+      "id": "flask-before-first-request", "distribution": "flask", "at": "@app.before_first_request", "name": "before_first_request",
+      "label": "breaking", "change": "Flask.before_first_request was removed in 2.3.0",
+      "evidence": [
+        {"version": "2.2.5", "file": "flask/app.py", "pattern": "def before_first_request\\(", "present": true},
+        {"version": "2.3.0", "file": "flask/app.py", "pattern": "def before_first_request\\(", "present": false},
+        {"version": "2.3.0", "file": "flask/scaffold.py", "pattern": "def before_first_request\\(", "present": false}
+      ]
+    },
+    {
+      "id": "flask-json-jsonencoder", "distribution": "flask", "at": "class Encoder(JSONEncoder):", "name": "JSONEncoder",
+      "label": "breaking", "change": "flask.json.JSONEncoder was removed in 2.3.0",
+      "evidence": [
+        {"version": "2.2.5", "file": "flask/json/__init__.py", "pattern": "^class JSONEncoder\\(", "present": true},
+        {"version": "2.3.0", "file": "flask/json/__init__.py", "pattern": "JSONEncoder", "present": false}
+      ]
+    },
+    {
+      "id": "flask-json-dumps-app", "distribution": "flask", "at": "payload = flask.json.dumps(", "name": "dumps",
+      "label": "breaking", "change": "the keyword-only app parameter of flask.json.dumps was removed in 2.3.0; **kwargs now absorbs it and forwards it to json.dumps, which rejects it",
+      "evidence": [
+        {"version": "2.2.5", "file": "flask/json/__init__.py", "pattern": "^def dumps\\(obj: t\\.Any, \\*, app: ", "present": true},
+        {"version": "2.3.0", "file": "flask/json/__init__.py", "pattern": "^def dumps\\(obj: t\\.Any, \\*\\*kwargs: t\\.Any\\)", "present": true},
+        {"version": "2.3.0", "file": "flask/json/__init__.py", "pattern": "The ``app`` parameter was removed", "present": true}
+      ]
+    },
+    {
+      "id": "flask-flask", "distribution": "flask", "at": "app = Flask(__name__)", "name": "Flask",
+      "label": "unchanged", "change": "Flask(import_name) in both",
+      "evidence": [
+        {"version": "2.2.5", "file": "flask/app.py", "pattern": "^class Flask\\(Scaffold\\)", "present": true},
+        {"version": "2.3.0", "file": "flask/app.py", "pattern": "^class Flask\\(Scaffold\\)", "present": true}
+      ]
+    },
+    {
+      "id": "flask-route", "distribution": "flask", "at": "@app.route(\"/\")", "name": "route",
+      "label": "unchanged", "change": "Scaffold.route(rule, **options) in both",
+      "evidence": [
+        {"version": "2.2.5", "file": "flask/scaffold.py", "pattern": "def route\\(self, rule: str, \\*\\*options: t\\.Any\\)", "present": true},
+        {"version": "2.3.0", "file": "flask/scaffold.py", "pattern": "def route\\(self, rule: str, \\*\\*options: t\\.Any\\)", "present": true}
+      ]
+    },
+    {
+      "id": "flask-jsonify", "distribution": "flask", "at": "return jsonify(ok=True)", "name": "jsonify",
+      "label": "unchanged", "change": "jsonify(*args, **kwargs) in both",
+      "evidence": [
+        {"version": "2.2.5", "file": "flask/json/__init__.py", "pattern": "^def jsonify\\(\\*args: t\\.Any, \\*\\*kwargs: t\\.Any\\)", "present": true},
+        {"version": "2.3.0", "file": "flask/json/__init__.py", "pattern": "^def jsonify\\(\\*args: t\\.Any, \\*\\*kwargs: t\\.Any\\)", "present": true}
+      ]
+    },
+    {
+      "id": "itsdangerous-tjwss", "distribution": "itsdangerous", "at": "legacy = TimedJSONWebSignatureSerializer(", "name": "TimedJSONWebSignatureSerializer",
+      "label": "breaking", "change": "the JWS serializers were removed in 2.1.0",
+      "evidence": [
+        {"version": "2.0.1", "file": "itsdangerous/__init__.py", "pattern": "TimedJSONWebSignatureSerializer", "present": true},
+        {"version": "2.1.0", "file": "itsdangerous/__init__.py", "pattern": "TimedJSONWebSignatureSerializer", "present": false}
+      ]
+    },
+    {
+      "id": "itsdangerous-urlsafe-dumps", "distribution": "itsdangerous", "at": "token = URLSafeTimedSerializer(", "name": "dumps",
+      "label": "unchanged", "change": "URLSafeTimedSerializer and Serializer.dumps(obj, salt=None) in both",
+      "evidence": [
+        {"version": "2.0.1", "file": "itsdangerous/serializer.py", "pattern": "def dumps\\(self, obj: _t\\.Any, salt: ", "present": true},
+        {"version": "2.1.0", "file": "itsdangerous/serializer.py", "pattern": "def dumps\\(self, obj: _t\\.Any, salt: ", "present": true}
+      ]
+    },
+    {
+      "id": "jinja2-markup", "distribution": "jinja2", "at": "safe = Markup(", "name": "Markup",
+      "label": "breaking", "change": "jinja2.Markup was removed in 3.1.0 (import it from markupsafe)",
+      "evidence": [
+        {"version": "3.0.3", "file": "jinja2/__init__.py", "pattern": "from \\.utils import Markup", "present": true},
+        {"version": "3.1.0", "file": "jinja2/__init__.py", "pattern": "Markup", "present": false}
+      ]
+    },
+    {
+      "id": "jinja2-contextfunction", "distribution": "jinja2", "at": "@contextfunction", "name": "contextfunction",
+      "label": "breaking", "change": "jinja2.contextfunction was removed in 3.1.0 (use pass_context)",
+      "evidence": [
+        {"version": "3.0.3", "file": "jinja2/__init__.py", "pattern": "from \\.utils import contextfunction", "present": true},
+        {"version": "3.1.0", "file": "jinja2/__init__.py", "pattern": "contextfunction", "present": false}
+      ]
+    },
+    {
+      "id": "jinja2-template-render", "distribution": "jinja2", "at": "page = Template(", "name": "render",
+      "label": "unchanged", "change": "Template(source).render(**kwargs) in both",
+      "evidence": [
+        {"version": "3.0.3", "file": "jinja2/environment.py", "pattern": "def render\\(self, \\*args: t\\.Any, \\*\\*kwargs: t\\.Any\\)", "present": true},
+        {"version": "3.1.0", "file": "jinja2/environment.py", "pattern": "def render\\(self, \\*args: t\\.Any, \\*\\*kwargs: t\\.Any\\)", "present": true}
+      ]
+    },
+    {
+      "id": "jinja2-environment", "distribution": "jinja2", "at": "env = Environment(autoescape=True)", "name": "Environment",
+      "label": "unchanged", "change": "Environment(autoescape=...) in both",
+      "evidence": [
+        {"version": "3.0.3", "file": "jinja2/environment.py", "pattern": "^class Environment:", "present": true},
+        {"version": "3.1.0", "file": "jinja2/environment.py", "pattern": "^class Environment:", "present": true}
+      ]
+    },
+    {
+      "id": "markupsafe-soft-unicode", "distribution": "markupsafe", "at": "text = soft_unicode(", "name": "soft_unicode",
+      "label": "breaking", "change": "markupsafe.soft_unicode was removed in 2.1.0 (use soft_str)",
+      "evidence": [
+        {"version": "2.0.1", "file": "markupsafe/__init__.py", "pattern": "import soft_unicode", "present": true},
+        {"version": "2.1.0", "file": "markupsafe/__init__.py", "pattern": "soft_unicode", "present": false}
+      ]
+    },
+    {
+      "id": "markupsafe-escape", "distribution": "markupsafe", "at": "page = Template(", "name": "escape",
+      "label": "unchanged", "change": "markupsafe.escape in both",
+      "evidence": [
+        {"version": "2.0.1", "file": "markupsafe/__init__.py", "pattern": "import escape as escape", "present": true},
+        {"version": "2.1.0", "file": "markupsafe/__init__.py", "pattern": "import escape as escape", "present": true}
+      ]
+    },
+    {
+      "id": "werkzeug-url-quote", "distribution": "werkzeug", "at": "quoted = url_quote(", "name": "url_quote",
+      "label": "breaking", "change": "werkzeug.urls.url_quote was removed in 3.0.0",
+      "evidence": [
+        {"version": "2.3.8", "file": "werkzeug/urls.py", "pattern": "^def url_quote\\(", "present": true},
+        {"version": "3.0.0", "file": "werkzeug/urls.py", "pattern": "^def url_quote\\(", "present": false}
+      ]
+    },
+    {
+      "id": "werkzeug-iri-to-uri", "distribution": "werkzeug", "at": "iri = iri_to_uri(", "name": "iri_to_uri",
+      "label": "unchanged", "change": "iri_to_uri(iri) in both; 3.0.0 dropped the optional charset/errors/safe_conversion parameters, which the call does not pass",
+      "evidence": [
+        {"version": "2.3.8", "file": "werkzeug/urls.py", "pattern": "^def iri_to_uri\\(", "present": true},
+        {"version": "3.0.0", "file": "werkzeug/urls.py", "pattern": "^def iri_to_uri\\(iri: str\\)", "present": true}
+      ]
+    },
+    {
+      "id": "werkzeug-password-hash-default", "distribution": "werkzeug", "at": "hashed = generate_password_hash(", "name": "generate_password_hash",
+      "label": "behaviour", "change": "the default method of generate_password_hash changed from pbkdf2 to scrypt in 3.0.0; the call relies on the default",
+      "evidence": [
+        {"version": "2.3.8", "file": "werkzeug/security.py", "pattern": "password: str, method: str = \"pbkdf2\"", "present": true},
+        {"version": "3.0.0", "file": "werkzeug/security.py", "pattern": "password: str, method: str = \"scrypt\"", "present": true}
+      ]
+    }
+  ]
+}

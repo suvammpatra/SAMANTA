@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import tomllib
+from importlib import metadata as importlib_metadata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from samanta.storage.metadata import import_name_index, clear_caches, installed_version
+from samanta.storage.metadata import installed_version, top_level_names
 
 RUNTIME = "runtime"
 
@@ -41,6 +42,7 @@ class DependencyInfo:
     satisfied: bool | None
     import_names: list[str] = field(default_factory=list)
     note: str | None = None
+    source: str = ""  # where it is declared, e.g. "pyproject.toml [project.dependencies]"
 
     @property
     def status(self) -> str:
@@ -96,7 +98,6 @@ class DependencyReport:
 
 def analyze_project(project_dir: str | os.PathLike[str]) -> DependencyReport:
     root = Path(project_dir).resolve()
-    clear_caches()
     report = DependencyReport(project_dir=root, project_name=None)
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
@@ -229,13 +230,14 @@ def _add(report: DependencyReport, text: str, group: str, source: str) -> None:
             satisfied=satisfied,
             import_names=import_names_for(requirement.name) if version is not None else [],
             note=note,
+            source=source,
         )
     )
 
 
 def import_names_for(distribution: str) -> list[str]:
     """Top-level import names provided by an installed distribution."""
-    wanted = canonicalize_name(distribution)
-    names = sorted(name for name, dists in import_name_index().items() if any(canonicalize_name(d) == wanted for d in dists))
+    found = next(iter(importlib_metadata.distributions(name=canonicalize_name(distribution))), None)  # by name: no scan of every distribution
+    names = sorted(top_level_names(found)) if found is not None else []
     public = [name for name in names if not name.startswith("_") and name.isidentifier()]
     return public or [name for name in names if name.isidentifier()]

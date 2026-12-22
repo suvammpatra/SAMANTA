@@ -1,0 +1,4 @@
+[project]
+name = "bench-packaging-click"
+version = "0"
+dependencies = ["packaging>=21.0", "click>=8.0"]

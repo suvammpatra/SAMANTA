@@ -251,6 +251,18 @@ class _Derived:
         return _Derived(source, self.top, self.hops + 1)
 
 
+@dataclass(frozen=True)
+class _Factory:
+    """A callable returned by a dependency (a decorator factory such as ``click.group()``).
+
+    Its return annotation is ``Callable[..., cls]``: calling it, or decorating
+    a function with it, gives an instance of ``cls``.
+    """
+
+    cls: str
+    via: str
+
+
 _UNKNOWN = None
 _STDLIB = frozenset(sys.stdlib_module_names)
 
@@ -285,6 +297,7 @@ def analyze_surface(
     root = Path(project_dir).resolve()
     deps = analyze_project(root)
     report = SurfaceReport(project_dir=root, project_name=deps.project_name)
+    report.notes.extend(dependency_file_notes(deps))
     files = list(_discover(root, [Path(p) for p in paths], exclude))
     report.first_party = _first_party_names(root, files)
     mapper = _DependencyMapper(deps, report, import_hints or {})
@@ -319,10 +332,27 @@ def analyze_surface(
             surface.index_note = "--no-index: APIs were named but not looked up"
             for api in surface.apis.values():
                 api.status = "not-checked"
+    merged: set[Any] = set()
     for tape in tapes:
+        identity = Path(tape.path).resolve() if getattr(tape, "path", None) else id(tape)
+        if identity in merged:  # the same recording twice would double every observed count
+            report.notes.append(f"tape {Path(tape.path).name if getattr(tape, 'path', None) else '<in-memory tape>'} was given more than once; counted once")
+            continue
+        merged.add(identity)
         _merge_tape(tape, mapper, report, index_for if check_installed else None)
     _finish(report, deps)
     return report
+
+
+DEPENDENCY_FILE_NOTE = "dependency file "
+
+
+def dependency_file_notes(deps: Any, limit: int = 10) -> list[str]:
+    """Problems reading the project's dependency declarations, as report notes (never silently dropped)."""
+    notes = [f"{DEPENDENCY_FILE_NOTE}{u.source}: {u.reason}" + ("" if u.text == "<whole file>" else f" ({u.text})") for u in deps.unparsed]
+    if len(notes) > limit:
+        notes = [*notes[:limit], f"{DEPENDENCY_FILE_NOTE}problems: {len(notes) - limit} more (samanta deps lists all)"]
+    return notes
 
 
 def _discover(root: Path, paths: list[Path], exclude: Sequence[str]) -> Iterator[Path]:
@@ -608,8 +638,7 @@ class _FileAnalysis:
             self._bind(alias.asname or alias.name, _Ref(path))
 
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        for decorator in node.decorator_list:
-            self._expr(decorator, kind="decorator")
+        decorators = [(self._expr(decorator, kind="decorator"), decorator) for decorator in node.decorator_list]
         args = node.args
         all_args = [*args.posonlyargs, *args.args, *args.kwonlyargs] + [a for a in (args.vararg, args.kwarg) if a is not None]
         annotations = {arg.arg: self._annotation(arg.annotation) if arg.annotation is not None else _UNKNOWN for arg in all_args}
@@ -622,6 +651,29 @@ class _FileAnalysis:
             self._bind(name, value)
         self._body(node.body)
         self.scopes.pop()
+        # ``def f`` binds f to the project's function, or to what its decorators turn it into (innermost first).
+        value: Any = _UNKNOWN
+        for decorator_value, decorator in reversed(decorators):
+            value = self._decorated(decorator_value, decorator, value)
+        self._bind(node.name, value)
+
+    def _decorated(self, decorator: Any, node: ast.expr, inner: Any) -> Any:
+        """Value of ``@decorator`` applied to ``inner``: the decorator's result, as far as its annotations tell."""
+        source = f"@{_short(node)}"
+        if isinstance(decorator, _Factory):
+            return _Instance(decorator.cls, f"{source} ({decorator.via})")
+        if isinstance(decorator, _Ref):
+            dist = self._dist(decorator.path)
+            return self._call_result(decorator.path, dist, source) if dist else inner
+        if isinstance(decorator, _Member):
+            dist = self._dist(decorator.cls)
+            name = f"{decorator.cls}.{decorator.name}"
+            return self._call_result(name, dist, source) if dist else inner
+        if isinstance(decorator, _Instance):
+            return _Derived(source, decorator.cls.split(".")[0])  # calling an instance: __call__'s result is not tracked
+        if isinstance(decorator, _Derived):
+            return _Derived(source, decorator.top, decorator.hops)
+        return inner
 
     def _class(self, node: ast.ClassDef) -> None:
         for decorator in node.decorator_list:
@@ -819,6 +871,8 @@ class _FileAnalysis:
             return target.base.further(_short(node))
         if isinstance(target, _Derived):
             return target.further(_short(node))
+        if isinstance(target, _Factory):
+            return _Instance(target.cls, f"{_short(node)} ({target.via})")
         return _UNKNOWN
 
     def _call_result(self, path: str, dist: str, source: str) -> Any:
@@ -835,6 +889,9 @@ class _FileAnalysis:
             returned = index.return_type(resolution)
             if returned:
                 return _Instance(returned, f"return annotation of {path}")
+            produced = index.callable_return_type(resolution)
+            if produced:
+                return _Factory(produced, f"return annotation of {path}")
         return _Derived(source, top)
 
     def _special_call(self, node: ast.Call) -> Any:
@@ -910,7 +967,17 @@ def _short(node: ast.AST) -> str:
 
 def _merge_tape(tape: Any, mapper: _DependencyMapper, report: SurfaceReport, index_for: Any) -> None:
     """Count recorded calls as observed usage, matched to static APIs by their defining-module name."""
-    report.tapes.append(str(tape.path or "<in-memory tape>"))
+    label = str(tape.path or "<in-memory tape>")
+    report.tapes.append(label)
+    dropped = tape.metadata.get("dropped_calls") if isinstance(tape.metadata, dict) else None
+    if isinstance(dropped, int) and not isinstance(dropped, bool) and dropped > 0:
+        report.notes.append(
+            f"tape {Path(label).name}: {dropped} call(s) were not recorded (max_calls limit); observed counts from it are lower bounds "
+            "and an API it did not record may still have run"
+        )
+    unfinished = sum(1 for c in tape.calls if isinstance(c.get("outcome"), dict) and c["outcome"].get("status") == "incomplete")
+    if unfinished:
+        report.notes.append(f"tape {Path(label).name}: {unfinished} call(s) were still running when recording stopped; they count as observed")
     for call in tape.calls:
         target = call.get("target")
         if not isinstance(target, str) or ":" not in target:

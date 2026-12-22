@@ -9,8 +9,8 @@ Exit codes:
 | code | meaning |
 | --- | --- |
 | `0` | success |
-| `1` | differences found (`replay`: a call `CHANGED`, `ERROR`, `TIMEOUT` or `CRASHED`; `compare`: any difference; `floor`: a dependency `TOO_LOW`, or with `--strict` any dependency not `VERIFIED`; `break`: a breaking finding at the `--fail-on` certainty) |
-| `2` | usage, configuration or input error (unknown option, invalid `samanta.toml`, unreadable or malformed tape) |
+| `1` | differences found (`replay`: a call `CHANGED`, `ERROR`, `TIMEOUT` or `CRASHED`; `compare`: any difference; `floor`: a dependency `TOO_LOW`, or with `--strict` any dependency not `VERIFIED`; `break`: a breaking finding at the `--fail-on` certainty; `graph`: a confirmed problem at the `--fail-on` severity; `coverage --fail-on-unobserved-breaks`: an API with breaking findings no tape observed) |
+| `2` | usage, configuration or input error (unknown option, invalid `samanta.toml`, unreadable or malformed tape); every `samanta agent` error, printed as JSON |
 | `3` | internal SAMANTA error, printed with a traceback (please report it); also `record` when the tape could not be saved |
 | `130` | interrupted (Ctrl+C) |
 
@@ -20,11 +20,13 @@ A tape argument can be a file path, a name in `tape_dir` (with or without
 `.json`), or omitted for the most recently modified tape.
 
 **Machine-readable output.** `deps`, `report`, `replay`, `compare`, `surface`,
-`floor` and `break` accept `--format json`. Stdout then carries exactly one JSON
-document, and messages such as "wrote replay.json" go to stderr, so the
-output can be piped. Every document has a `kind` field (`dependencies`,
-`recording`, `contexts`, `replay`, `comparison`, `surface`, `floor`, `break`) and
-`samanta_version`.
+`floor`, `break`, `graph` and `coverage` accept `--format json`. Stdout then
+carries exactly one JSON document, and messages such as "wrote replay.json"
+go to stderr, so the output can be piped. Every document has a `kind` field
+(`dependencies`, `recording`, `contexts`, `replay`, `comparison`, `surface`,
+`floor`, `break`, `graph`, `coverage`) and `samanta_version`. `samanta agent`
+always prints JSON ([agent.md](agent.md)); JSON Schemas for the agent,
+graph and coverage documents are in [schemas.md](schemas.md).
 
 ## samanta init
 
@@ -228,6 +230,75 @@ project's usage, with file:line locations.
   `floor`.
 
 Full description: [break.md](break.md).
+
+## samanta graph
+
+> New in the 2.0 development line (not in 1.0.0).
+
+```
+samanta graph [--dependency DIST | --why DIST] [--depth N] [--no-lock] [--no-imports]
+              [--fail-on {high,medium,low,never}] [--output FILE] [--format {text,json}]
+```
+
+Shows the project's dependency graph: direct and transitive dependencies,
+each relationship labelled `declared`, `installed`, `resolved` (from
+`uv.lock` / `pylock.toml`) or `inferred` (imported but not declared).
+* `--dependency DIST` shows one node: who requires it, what it requires,
+  and its dependents.
+* `--why DIST` lists the requirement chains that bring it in.
+* `--depth` (default 3) limits the tree.
+* `--no-lock` ignores lock files. `--no-imports` skips the scan for
+  undeclared imports.
+* Problems (missing, constraint violated, undeclared, lock drift,
+  duplicate installation, cycle, invalid metadata) are findings. Exit 1 when
+  a confirmed problem at the `--fail-on` severity exists (default `high`).
+* Metadata is read, never executed.
+
+Full description: [graph.md](graph.md).
+
+## samanta coverage
+
+> New in the 2.0 development line (not in 1.0.0).
+
+```
+samanta coverage [paths ...] [--tape NAME]... [--no-tapes] [--break-report FILE]...
+                 [--dependency DIST] [--class CLASS] [--no-graph] [--exclude GLOB]
+                 [--fail-on-unobserved-breaks] [--output FILE] [--format {text,json}]
+```
+
+Dependency API coverage, not test coverage. Each API the project uses is
+classified as `STATIC_AND_DYNAMIC`, `STATIC_ONLY` or `DYNAMIC_ONLY`, by
+SURFACE and by the tapes (default: every tape in `tape_dir`).
+* References static analysis could not name are `UNRESOLVED` and are
+  counted separately.
+* `--break-report FILE` (from `samanta break -o FILE`) marks APIs with
+  breaking findings. With tapes, those no tape observed become
+  `affected-api-unobserved` findings.
+* `--fail-on-unobserved-breaks` exits 1 when such a finding exists.
+
+Full description, including what the percentages measure:
+[coverage.md](coverage.md).
+
+## samanta agent
+
+> New in the 2.0 development line (not in 1.0.0).
+
+```
+samanta agent inspect [--break DIST[@[FROM..]TO]]... [--break-all] [--floor] [--tape NAME]... [--no-tapes]
+                      [--offline] [--index-url URL | --find-links DIR] [--cache-dir DIR] [--no-cache]
+                      [--no-lock] [--exclude GLOB]... [--quiet]
+samanta agent {summary | findings | show ID | dependency DIST | graph DIST | coverage | export | schema [KIND]} [--pretty]
+```
+
+Compact JSON for coding agents and scripts:
+- `inspect` runs the engines once and saves `.samanta/agent/state.json`;
+- the other actions answer small questions from it (paginated findings,
+  one finding with its evidence, one dependency), each with a `stale` flag.
+
+Errors are JSON (`{"kind": "error", "error": {"code", "message",
+"hint"}}`) with exit code 2. Nothing is installed or modified.
+
+Full description: [agent.md](agent.md).
 
 ## pytest options
 

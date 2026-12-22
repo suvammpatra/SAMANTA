@@ -84,7 +84,10 @@ limitation from a bug. The capability pages have the details.
   Dependency uses that are invisible in the source, such as plugins, entry
   points, `eval`, or code in strings and notebooks, are not seen. Merge a
   tape (`--tape`) to add what actually ran.
-* Receiver types come from the installed version's annotations.
+* Receiver types come from the installed version's annotations, including
+  `Callable[..., X]` return annotations of decorator factories (2.0).
+  Decorators without usable annotations make attribute uses of the
+  decorated name unresolved.
 * The index reads the installed distribution's `RECORD`. Editable installs
   and distributions without `RECORD` report `not-checked`.
 * "Potentially unused" means no import was found, not that the dependency
@@ -124,6 +127,51 @@ limitation from a bug. The capability pages have the details.
   against new base-class signatures.
 * It needs both releases: from the index, `--find-links` or the cache.
   Without them the command exits 2 instead of reporting nothing.
+* **Keywords passed through `**kwargs` are not followed into the library.**
+  Known real false negative: click 8.1 removed `autocompletion=`, which
+  `click.option(...)` forwards through `**attrs` to a class chosen at run
+  time. When the baseline itself declared the keyword, the call is reported
+  as `keyword-absorbed` (possible).
+* Accuracy has been measured on a small, hand-labelled sample (28 items, 7
+  distributions; [benchmarks.md](benchmarks.md#accuracy-break)). It is not
+  an estimate for arbitrary projects.
+
+## DEPENDENCY GRAPH (2.0 development line)
+
+* Installed versions are those of the environment SAMANTA runs in, and
+  markers are evaluated for the running interpreter only. Requirements for
+  other platforms count as inactive, not missing.
+* `poetry.lock` and `Pipfile.lock` are not read. `pylock.toml` without
+  dependency lists contributes versions only.
+* Distributions are found by their metadata directory name. A distribution
+  whose `.dist-info` directory does not match its `Name` is not found.
+* Undeclared imports are reported only for installed distributions SURFACE
+  can map.
+
+## COVERAGE (2.0 development line)
+
+* **Dependency API coverage, not test coverage.** "Not observed" means not
+  observed in the given tapes, never unused or dead code.
+* Observation is limited by RECORD: operators, properties, compiled-class
+  methods and references taken before recording started are not seen.
+  Incomplete tapes (`dropped_calls`) make counts lower bounds; this is
+  reported.
+* `UNRESOLVED` counts reference sites, not APIs, and is not part of the API
+  denominator.
+
+## Agent interface (2.0 development line)
+
+* Staleness is detected from file names, sizes and modification times, not
+  contents. A file rewritten with identical size and timestamp is not
+  detected.
+* BREAK reuse is keyed on all inputs, the SAMANTA version and the release
+  index format. Within one development version, a code change to SAMANTA
+  that changes BREAK's results is not detected; run `inspect` without the
+  previous state (delete `.samanta/agent/state.json`) after upgrading a
+  development build.
+* No MCP server: evaluated and deferred ([agent.md](agent.md#mcp-model-context-protocol-evaluated-not-implemented)).
+* RISK, ADVISOR, SECURITY, AUTO-FIX, CHANGE-MAP, PREDICT, ECOSYSTEM and
+  REGRESSION from the 2.0 blueprint are not implemented.
 
 ## Security
 

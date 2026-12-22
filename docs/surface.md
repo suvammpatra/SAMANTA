@@ -67,6 +67,7 @@ SURFACE reports facts and does not gate anything. FLOOR is the gate.
 | `obj.attr.method()` where `attr`'s type is known from an annotation or `self.attr = Cls(...)` in the library | `Cls.method` |
 | `importlib.import_module("lib.sub")`, `__import__("lib")`, `getattr(lib, "name")` with constant strings | followed |
 | `class Mine(lib.Base)`, `@lib.decorator`, `except lib.Error`, annotations | named, with their kind |
+| `@lib.group() def cli(): ...` then `cli.command()` | `lib.Group.command` when `group` is annotated `-> Callable[..., Group]` (the decorated name is what the decorator returns, innermost decorator first). With 2.0 |
 
 Names follow Python's scoping rules: a parameter or local variable that
 shadows an imported module is not the module, and a class body's names are
@@ -83,6 +84,13 @@ name. Only the direct use of a dependency's result is counted as an
 unresolved reference to that dependency. Values derived further from it are
 dropped, because they are as likely to be your own objects.
 
+A function decorated by a dependency whose result type has no usable
+annotation is such a direct result. With 2.0, `name.attr` on it is reported
+as unresolved (reason: "... of @lib.deco(), whose type is not known
+statically"); before 2.0 it was silently dropped. A decorator from the
+standard library or the project leaves the name as the project's own
+function.
+
 **Coverage** per dependency (and overall) is *named references / (named +
 unresolved references)*. 100% means every use SAMANTA saw was resolved to a
 name, not that every possible runtime use was seen.
@@ -95,7 +103,9 @@ and never imports them:
 
 * **found**: defined there. Re-exports are followed to the defining module
   (`canonical`), and so are class inheritance and `from x import *` with
-  `__all__`. The result includes the API's kind (function, class, method,
+  `__all__`. As in Python, a name a package binds in its `__init__` wins
+  over a submodule of the same name: after `from pkg.render import render`,
+  `pkg.render` is the function, not the module (2.0). The result includes the API's kind (function, class, method,
   property, variable, module).
 * **missing**: the installed version does not define it. This is often a
   typo, an API removed in this version, or a name created at run time.
@@ -139,6 +149,14 @@ type) is added with `static_references: 0`. So the JSON distinguishes:
 * `observed_calls > 0`: actually ran under the recording;
 * `unresolved`: dependency uses that could not be named;
 * `potentially_unused_declared`: declared, never imported.
+
+Since 2.0:
+- The same tape given twice (same file, or the same in-memory tape) is
+  merged once, with a note.
+- A tape that stopped at its `max_calls` limit (`dropped_calls` in its
+  metadata) gets a note: its observed counts are lower bounds.
+- Calls still running when recording stopped are counted, also with a
+  note.
 
 ## JSON report
 

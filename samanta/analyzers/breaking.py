@@ -32,6 +32,7 @@ from packaging.version import InvalidVersion, Version
 
 from samanta.analyzers.api_diff import (
     DEFAULT_CHANGED,
+    PARAM_ABSORBED,
     ApiChange,
     change_counts,
     describe,
@@ -77,6 +78,7 @@ CALL_INCOMPATIBLE = "call-incompatible"
 KIND_CHANGED = "kind-changed"
 SIGNATURE_CHANGED = "signature-changed"
 DEFAULT_CHANGED_CODE = "default-changed"
+KEYWORD_ABSORBED = "keyword-absorbed"
 API_DEPRECATED = "api-deprecated"
 API_UNVERIFIABLE = "api-unverifiable"
 CALL_UNVERIFIABLE = "call-unverifiable"
@@ -87,6 +89,7 @@ CODES = {
     KIND_CHANGED: (POSSIBLE, MEDIUM),
     SIGNATURE_CHANGED: (POSSIBLE, MEDIUM),
     DEFAULT_CHANGED_CODE: (POSSIBLE, MEDIUM),
+    KEYWORD_ABSORBED: (POSSIBLE, MEDIUM),
     API_DEPRECATED: (CONFIRMED, LOW),
     API_UNVERIFIABLE: (UNKNOWN, MEDIUM),
     CALL_UNVERIFIABLE: (UNKNOWN, MEDIUM),
@@ -196,6 +199,7 @@ def analyze_break(
     tapes: Iterable[Any] = (),
     all_changes: bool = False,
     surface: SurfaceReport | None = None,
+    remap: bool | None = None,
 ) -> BreakReport:
     """Find the changes between two releases of ``distribution`` that affect the project.
 
@@ -205,11 +209,20 @@ def analyze_break(
     as for :func:`samanta.analyze_floor`. ``all_changes`` also lists every
     change to the public API, used or not. Raises :class:`BreakError` when the
     analysis cannot run.
+
+    ``surface`` reuses a SURFACE report for the import names and the installed
+    version. ``remap`` (default: true unless ``surface`` is given) maps the
+    project's usage again against the baseline release, so that receiver types
+    come from the version being upgraded from even when it is not installed;
+    without it the given report's usage is checked as it is.
     """
     name = canonicalize_name(distribution)
     reanalyze: Callable[[ApiIndex, tuple[str, ...]], SurfaceReport] | None = None
+    if remap is None:
+        remap = surface is None
     if surface is None:
         surface = analyze_surface(project_dir, paths=paths, exclude=exclude, tapes=tapes)
+    if remap:
 
         def reanalyze(index: ApiIndex, roots: tuple[str, ...]) -> SurfaceReport:
             # The usage is mapped against the baseline release rather than whatever is installed: receiver
@@ -456,6 +469,16 @@ class _ProjectCheck:
                     self.add(DEFAULT_CHANGED_CODE, api, f"{api.name}: {change.detail}; the project relies on the default", evidence, relying,
                              limitations=["the effect of a different default depends on the library's behaviour"] + (
                                  ["no call site was found: the API may be called indirectly"] if not calls else []))
+        for change in (c for c in changes if c.code == PARAM_ABSORBED):
+            # The call still binds (**kwargs takes the keyword), but the parameter it named is gone from the
+            # signature: whether the keyword still has an effect, is ignored or fails further down is the
+            # library's code, which is not analysed. Only calls that pass that keyword are affected.
+            passing = [r for r in calls if change.param in r.keywords]
+            if passing:
+                self.add(KEYWORD_ABSORBED, api, f"call to {api.name} passes {change.param}=, which {self.report.to_version} no longer declares; "
+                         "only **kwargs accepts it", evidence, passing,
+                         limitations=["what the library does with a keyword it receives through **kwargs is not analysed: "
+                                      "it may still be supported, ignored, or rejected further down"])
         breaking = [c for c in changes if c.breaking]
         if breaking and not calls and api.references:
             self.add(SIGNATURE_CHANGED, api, f"{api.name}'s signature changed in {self.report.to_version} and the project refers to it without a visible call",
@@ -471,6 +494,7 @@ __all__ = [
     "CALL_UNVERIFIABLE",
     "CODES",
     "DEFAULT_CHANGED_CODE",
+    "KEYWORD_ABSORBED",
     "FAIL_LEVELS",
     "KIND_CHANGED",
     "SIGNATURE_CHANGED",

@@ -50,10 +50,14 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 path = "samanta/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["samanta", "tests", "docs", "examples", "scripts", "README.md", "LICENSE", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
+include = ["samanta", "tests", "docs", "examples", "scripts", "benchmarks", "README.md", "LICENSE", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["samanta"]
+
+[tool.samanta]
+# The accuracy benchmark's projects are fixtures for other code (Flask, click, ...), not SAMANTA's own usage.
+analysis_exclude = ["benchmarks/accuracy/cases/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

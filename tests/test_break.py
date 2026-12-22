@@ -646,3 +646,152 @@ def test_surface_uses_a_supplied_index_instead_of_the_installed_one(tmp_path, wh
     apis = report.dependencies["netkit"].apis
     assert apis["netkit.Client.get"].status == "found"  # receiver typed through the supplied index
     assert apis["netkit.legacy_get"].status == "missing"  # checked against 2.0, where it is gone
+
+
+# ---------------------------------------------------------------------------
+# Decorated functions (regression: the real click 8.0 -> 8.1 resultcallback miss)
+# ---------------------------------------------------------------------------
+
+CLIKIT_1 = {
+    "clikit/__init__.py": """
+        from clikit.core import Command, Group
+        from clikit.decorators import group, plain, unannotated
+        from clikit.render import render
+        """,
+    "clikit/render.py": """
+        def render(obj, *, app=None, indent=0):
+            return obj
+        """,
+    "clikit/core.py": """
+        import typing as t
+        F = t.TypeVar("F")
+
+        class Command:
+            def invoke(self):
+                pass
+
+        class Group(Command):
+            def resultcallback(self, replace: bool = False) -> t.Callable[[F], F]:
+                return lambda f: f
+            def command(self, *args: t.Any, **kwargs: t.Any) -> t.Callable[[t.Callable[..., t.Any]], Command]:
+                return lambda f: Command()
+        """,
+    "clikit/decorators.py": """
+        import typing as t
+        from clikit.core import Group
+
+        def group(name=None, **attrs) -> "t.Callable[[t.Callable[..., t.Any]], Group]":
+            return lambda f: Group()
+
+        def plain(f):
+            return f
+
+        def unannotated(**attrs):
+            return lambda f: f
+        """,
+}
+CLIKIT_2 = dict(CLIKIT_1)
+CLIKIT_2["clikit/core.py"] = CLIKIT_1["clikit/core.py"].replace("def resultcallback(", "def result_callback(")
+CLIKIT_2["clikit/render.py"] = CLIKIT_1["clikit/render.py"].replace("*, app=None, indent=0", "*, indent=0, **kwargs")
+
+CLIKIT_APP = """
+    import clikit
+
+    @clikit.group()
+    def cli():
+        pass
+
+    @cli.resultcallback()
+    def done(result):
+        pass
+
+    @cli.command()
+    def sub():
+        pass
+
+    sub.invoke()
+
+    @clikit.unannotated()
+    def other():
+        pass
+
+    other.anything()
+
+    clikit.render(1, app=None)
+    clikit.render(2, indent=4)
+"""
+
+
+@pytest.fixture
+def clikit(tmp_path: Path) -> tuple[Path, Path]:
+    directory = tmp_path / "clikit-wheels"
+    directory.mkdir()
+    for version, files in (("1.0", CLIKIT_1), ("2.0", CLIKIT_2)):
+        (directory / f"clikit-{version}-py3-none-any.whl").write_bytes(wheel_bytes("clikit", version, _dedent(files)))
+    root = tmp_path / "cliproj"
+    root.mkdir()
+    (root / "pyproject.toml").write_text('[project]\nname = "cliproj"\nversion = "0"\ndependencies = ["clikit"]\n', encoding="utf-8")
+    (root / "app.py").write_text(textwrap.dedent(CLIKIT_APP), encoding="utf-8")
+    return root, directory
+
+
+def test_decorator_factories_give_the_decorated_name_its_class(clikit, make_dist):
+    from samanta.analyzers.api_surface import analyze_surface
+
+    root, _ = clikit
+    make_dist("clikit", "1.0", _dedent(CLIKIT_1))
+    usage = analyze_surface(root).dependencies["clikit"]
+    assert {"clikit.core.Group.resultcallback", "clikit.core.Group.command", "clikit.core.Command.invoke"} <= set(usage.apis)
+    assert usage.apis["clikit.core.Group.resultcallback"].references[0].kind == "call"
+    # The decorator's result type is not annotated: the use is reported as unresolved, not dropped and not guessed.
+    [unresolved] = usage.unresolved
+    assert unresolved.expression.startswith("other.anything") and "@clikit.unannotated()" in unresolved.reason
+
+
+def test_break_finds_a_removed_method_of_a_decorator_created_object(clikit, tmp_path):
+    root, directory = clikit  # clikit is not installed: usage is mapped against the 1.0 release itself
+    report = analyze_break(root, "clikit", from_version="1.0", to_version="2.0", find_links=directory, cache_dir=tmp_path / "c")
+    [removed] = [f for f in report.findings if f.code == "api-removed"]
+    assert removed.subject == "clikit.core.Group.resultcallback" and removed.certainty == CONFIRMED
+    assert [str(loc) for loc in removed.locations] == [f"app.py:{line_of(root, '@cli.resultcallback()')}"]
+    assert "clikit.core.Group.command" not in {f.subject for f in report.findings}  # unchanged: no finding
+
+
+def test_callable_return_annotations_are_indexed():
+    info = parse_module("m", False, textwrap.dedent('''
+        import typing as t
+        from collections.abc import Callable
+        class G: ...
+        def a() -> t.Callable[[int], G]: ...
+        def b() -> "Callable[..., G]": ...
+        def c() -> t.Callable[[int], t.Optional[G]]: ...
+        def d() -> t.Callable[[int], list[G]]: ...
+        def e() -> G: ...
+    ''').encode(), stub=False)
+    returns = {name: info.names[name].returns_callable for name in "abcde"}
+    assert returns == {"a": "G", "b": "G", "c": "G", "d": None, "e": None}
+
+
+def test_a_keyword_now_taken_only_by_kwargs_is_a_possible_finding_at_the_calls_that_pass_it(clikit, tmp_path):
+    root, directory = clikit
+    report = analyze_break(root, "clikit", from_version="1.0", to_version="2.0", find_links=directory, cache_dir=tmp_path / "c")
+    [absorbed] = [f for f in report.findings if f.code == "keyword-absorbed"]
+    assert absorbed.subject == "clikit.render" and absorbed.certainty == POSSIBLE and absorbed.severity == "medium"
+    assert [str(loc) for loc in absorbed.locations] == [f"app.py:{line_of(root, 'clikit.render(1, app=None)')}"]  # not the indent= call
+    assert "**kwargs" in absorbed.message and absorbed.limitations
+    assert not [f for f in report.findings if f.code == "call-incompatible"]  # the call still binds
+
+
+def test_a_name_bound_in_a_package_shadows_the_submodule_of_the_same_name():
+    from samanta.analyzers.api_index import ApiIndex, ModuleSource
+
+    files = {
+        "pkg/__init__.py": "from pkg.render import render\nfrom . import tools\n",
+        "pkg/render.py": "def render(obj):\n    return obj\n",
+        "pkg/tools.py": "def helper():\n    pass\n",
+    }
+    index = ApiIndex(ModuleSource.from_paths(files, lambda path: files[path].encode(), "test"))
+    render = index.resolve("pkg.render")
+    assert (render.status, render.kind, render.canonical) == ("found", "function", "pkg.render.render")  # as in Python
+    assert index.resolve("pkg.tools").kind == "module"  # ``from . import tools`` is the submodule itself
+    assert index.resolve("pkg.tools.helper").status == "found"

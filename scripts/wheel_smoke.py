@@ -5,7 +5,8 @@ installed:  <env-python> -I scripts/wheel_smoke.py <repo-root>
 
 Checks, against the *installed* package: import location, console script,
 record / report / replay / replay --isolate / compare / surface / floor on the
-basic example, break on two local wheels, and the pytest plugin (``pytest --samanta-record``) plus
+basic example, break on two local wheels, graph / coverage / agent (inspect,
+findings, show, schema, structured errors), and the pytest plugin (``pytest --samanta-record``) plus
 per-test replay (``--context``) on the pytest example. ``floor`` reads a local,
 empty release directory and ``break`` two wheels written here, so the smoke
 test never contacts PyPI.
@@ -98,6 +99,31 @@ def main() -> int:
         found = [(f["code"], f["subject"]) for f in json.loads(out)["findings"]]
         if found != [("api-removed", "smokekit.old")]:
             raise SystemExit(f"FAILED: unexpected break findings {found}")
+
+        out = run([*samanta_cmd, "graph", "--format", "json"], basic).stdout
+        graph = json.loads(out)
+        if graph.get("kind") != "graph" or "nodes" not in graph:
+            raise SystemExit(f"FAILED: unexpected graph document {sorted(graph)}")
+        out = run([*samanta_cmd, "coverage", "--tape", "smoke", "--format", "json"], basic).stdout
+        coverage = json.loads(out)
+        if coverage.get("kind") != "coverage" or not coverage["totals"]["dynamic_apis"]:
+            raise SystemExit(f"FAILED: coverage saw no runtime observations from the smoke tape: {coverage.get('totals')}")
+
+        run([*samanta_cmd, "agent", "inspect", "--break", "smokekit@1.0..2.0", "--find-links", str(wheels),
+             "--no-cache", "--no-tapes", "--quiet"], breaking)
+        page = json.loads(run([*samanta_cmd, "agent", "findings", "--engine", "break"], breaking).stdout)
+        removed = [f for f in page["findings"] if f["code"] == "api-removed"]
+        if [f["subject"] for f in removed] != ["smokekit.old"] or page["stale"]:
+            raise SystemExit(f"FAILED: unexpected agent findings {page}")
+        shown = json.loads(run([*samanta_cmd, "agent", "show", removed[0]["id"]], breaking).stdout)
+        if shown["finding"]["id"] != removed[0]["id"] or not shown["evidence"]:
+            raise SystemExit(f"FAILED: agent show returned no evidence: {shown}")
+        error = json.loads(run([*samanta_cmd, "agent", "show", "ffffffffffff"], breaking, expect=2).stdout)
+        if error.get("kind") != "error" or error["error"]["code"] != "unknown-finding":
+            raise SystemExit(f"FAILED: unexpected agent error document {error}")
+        schema = json.loads(run([*samanta_cmd, "agent", "schema", "agent-findings"], breaking).stdout)
+        if schema.get("type") != "object":
+            raise SystemExit(f"FAILED: agent schema is not a JSON Schema object: {sorted(schema)}")
 
         tests = work / "pytest_recording"
         shutil.copytree(repo / "examples" / "pytest_recording", tests, ignore=shutil.ignore_patterns(".samanta", "__pycache__"))

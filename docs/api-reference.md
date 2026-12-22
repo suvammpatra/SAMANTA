@@ -12,8 +12,16 @@ samanta.compare, samanta.TapeComparison # COMPARE
 samanta.Tape, samanta.load_tape         # tapes
 samanta.analyze_surface                 # SURFACE
 samanta.analyze_floor                   # FLOOR
+samanta.analyze_break                   # BREAK              (2.0 development line)
+samanta.build_graph                     # DEPENDENCY GRAPH   (2.0 development line)
+samanta.analyze_coverage                # COVERAGE           (2.0 development line)
+samanta.inspect_project                 # agent state        (2.0 development line)
 samanta.__version__
 ```
+
+The four 2.0 names are new on the `samanta-2.0` branch (version
+`2.0.0.dev0`) and are not in 1.0.0. Until 2.0.0 is released they may still
+change. They are documented in the 2.0 section at the end of this page.
 
 Everything listed here is the stable public API of 1.x and follows semantic
 versioning (see "Stability" in the README). Anything not listed here is
@@ -206,6 +214,94 @@ Release sources live in `samanta.analyzers.releases`:
 * `snapshot_from_archive(distribution, version, filename, data, roots)`
   parses a wheel or sdist held in memory. It never extracts or executes
   anything.
+
+## 2.0 development line
+
+### BREAK
+
+```python
+samanta.analyze_break(
+    project_dir, distribution, *,
+    from_version: str | None = None,         # default: the installed version
+    to_version: str | None = None,           # default: the newest stable, non-yanked release
+    history=None, index_url="https://pypi.org", find_links=None, offline=False, refresh=False,
+    cache_dir=None, use_cache=True, paths=(), exclude=(), tapes=(),
+    all_changes: bool = False,               # also list every public API change (library_changes)
+    surface: SurfaceReport | None = None,    # reuse a SURFACE report
+    remap: bool | None = None,               # map usage again against the baseline release (default: True unless surface given)
+) -> BreakReport                             # .findings, .breaking, .fails(level), .to_dict() (kind "break")
+```
+
+Raises `samanta.analyzers.breaking.BreakError` when the analysis cannot run.
+Details: [break.md](break.md).
+
+### DEPENDENCY GRAPH
+
+```python
+samanta.build_graph(
+    project_dir, *,
+    surface: SurfaceReport | None = None,    # adds inferred edges for imported but undeclared distributions
+    use_lock: bool = True,                   # read uv.lock / pylock.toml
+    distributions=None,                      # replace the installed environment (an iterable of importlib.metadata distributions)
+    environment: dict[str, str] | None = None,   # marker environment (default: the running interpreter)
+) -> DependencyGraph
+```
+
+`DependencyGraph` has `nodes` (name → `Node`), `edges` (`Edge`),
+`findings` and `notes`, plus these queries:
+- `out_edges(name)`, `in_edges(name)`;
+- `dependencies(name)`, `dependents(name)`;
+- `paths(name)`, `constraints(name)`, `allowed(name, version)`;
+- `shared()`, `cycles()`, `subgraph(name, depth)` and `stats()`;
+- `to_dict()` (kind `graph`) and `DependencyGraph.from_dict(data)`.
+
+Details: [graph.md](graph.md).
+
+### COVERAGE
+
+```python
+samanta.analyze_coverage(
+    project_dir, *,
+    tapes=(),                                # Tape objects (ignored when surface is given: it already merged its tapes)
+    surface: SurfaceReport | None = None,
+    graph: DependencyGraph | None = None,    # adds relation: direct / transitive / undeclared
+    breaks=(),                               # BreakReport objects or their to_dict() documents
+    paths=(), exclude=(),
+) -> CoverageReport                          # .dependencies[name].apis / .unresolved / .metrics(), .totals(), .findings, .to_dict()
+```
+
+Class constants (`STATIC_AND_DYNAMIC`, `STATIC_ONLY`, `DYNAMIC_ONLY`,
+`UNRESOLVED`) are in `samanta.upgrade.coverage`. The metric definitions are
+in [coverage.md](coverage.md).
+
+### Agent state and queries
+
+```python
+samanta.inspect_project(
+    project_dir=".", *,
+    breaks=(),                               # "DIST", "DIST@TO", "DIST@FROM..TO" or BreakTarget
+    break_all=False, floor=False,
+    tapes=None,                              # None: every tape in tape_dir; [] for none
+    offline=False, index_url=None, find_links=None, cache_dir=None, use_cache=True,
+    exclude=(), use_lock=True,
+    previous: dict | None = None,            # a previous state: unchanged BREAK runs are reused
+) -> dict                                    # the agent-state document
+
+from samanta.agent import save_state, load_state, staleness, query, AgentError
+query.summary(state); query.findings(state, ...); query.show(state, id_prefix)
+query.dependency(state, name); query.graph(state, name, depth=1); query.coverage(state, ...); query.export(state)
+```
+
+Each query returns a JSON-ready dict and raises `AgentError`, which has
+`code`, `message`, `hint` and `to_dict()`. JSON Schemas are in
+`samanta.schemas` (`schema(kind)`, `validate(doc, schema)`). Details:
+[agent.md](agent.md) and [schemas.md](schemas.md).
+
+### Evidence model
+
+`samanta.evidence.Finding`, `Evidence` and `Location` are the shared
+finding model of BREAK, the graph, COVERAGE and the agent's FLOOR adapter.
+See [evidence-model.md](evidence-model.md).
 
 ## Configuration
 
