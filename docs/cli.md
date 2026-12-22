@@ -9,7 +9,7 @@ Exit codes:
 | code | meaning |
 | --- | --- |
 | `0` | success |
-| `1` | differences found (`replay`: a call `CHANGED`, `ERROR`, `TIMEOUT` or `CRASHED`; `compare`: any difference; `floor`: a dependency `TOO_LOW`, or with `--strict` any dependency not `VERIFIED`) |
+| `1` | differences found (`replay`: a call `CHANGED`, `ERROR`, `TIMEOUT` or `CRASHED`; `compare`: any difference; `floor`: a dependency `TOO_LOW`, or with `--strict` any dependency not `VERIFIED`; `break`: a breaking finding at the `--fail-on` certainty) |
 | `2` | usage, configuration or input error (unknown option, invalid `samanta.toml`, unreadable or malformed tape) |
 | `3` | internal SAMANTA error, printed with a traceback (please report it); also `record` when the tape could not be saved |
 | `130` | interrupted (Ctrl+C) |
@@ -19,11 +19,11 @@ Exit codes:
 A tape argument can be a file path, a name in `tape_dir` (with or without
 `.json`), or omitted for the most recently modified tape.
 
-**Machine-readable output.** `deps`, `report`, `replay`, `compare`, `surface`
-and `floor` accept `--format json`. Stdout then carries exactly one JSON
+**Machine-readable output.** `deps`, `report`, `replay`, `compare`, `surface`,
+`floor` and `break` accept `--format json`. Stdout then carries exactly one JSON
 document, and messages such as "wrote replay.json" go to stderr, so the
 output can be piped. Every document has a `kind` field (`dependencies`,
-`recording`, `contexts`, `replay`, `comparison`, `surface`, `floor`) and
+`recording`, `contexts`, `replay`, `comparison`, `surface`, `floor`, `break`) and
 `samanta_version`.
 
 ## samanta init
@@ -202,6 +202,32 @@ project uses, with evidence from historical releases. Statuses are
 Contacts the index (default `https://pypi.org`, HTTPS only) unless
 `--offline` or `--find-links` is given. It never modifies
 `pyproject.toml`. Full description: [floor.md](floor.md).
+
+## samanta break
+
+> New in the 2.0 development line (not in 1.0.0).
+
+```
+samanta break DIST [--from VERSION] [--to VERSION] [paths ...] [--all-changes]
+              [--fail-on {confirmed,possible,never}] [--offline] [--refresh]
+              [--index-url URL | --find-links DIR] [--cache-dir DIR] [--no-cache]
+              [--exclude GLOB] [--tape NAME] [--output FILE] [-v] [--format {text,json}]
+```
+
+Compares two releases of `DIST` and reports the changes that affect the
+project's usage, with file:line locations.
+* `--from` defaults to the installed version, and `--to` to the newest
+  stable, non-yanked release.
+* Each finding has a certainty (`confirmed`, `possible` or `unknown`) and a
+  severity. `--all-changes` also lists every public API change, used or
+  not.
+* Exit 1 when a breaking finding exists at the `--fail-on` certainty
+  (default `confirmed`). Exit 2 when the analysis cannot run (unknown
+  version, no release data, `--offline` without cache).
+* Releases are read and parsed, never executed. The cache is shared with
+  `floor`.
+
+Full description: [break.md](break.md).
 
 ## pytest options
 

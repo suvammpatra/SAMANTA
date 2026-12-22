@@ -64,7 +64,7 @@ MAX_COMPRESSION_RATIO = 200
 MAX_LISTING_BYTES = 50_000_000
 LISTING_TTL_SECONDS = 24 * 3600
 HTTP_TIMEOUT = 60
-SNAPSHOT_FORMAT = 1  # bump when the parser's output changes, to invalidate cached snapshots
+SNAPSHOT_FORMAT = 2  # bump when the parser's output changes, to invalidate cached snapshots (2: defaults, deprecations)
 SKIPPED_DIRECTORIES = frozenset({"tests", "__pycache__"})
 
 

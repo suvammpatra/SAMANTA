@@ -5,9 +5,10 @@ installed:  <env-python> -I scripts/wheel_smoke.py <repo-root>
 
 Checks, against the *installed* package: import location, console script,
 record / report / replay / replay --isolate / compare / surface / floor on the
-basic example, and the pytest plugin (``pytest --samanta-record``) plus
+basic example, break on two local wheels, and the pytest plugin (``pytest --samanta-record``) plus
 per-test replay (``--context``) on the pytest example. ``floor`` reads a local,
-empty release directory, so the smoke test never contacts PyPI.
+empty release directory and ``break`` two wheels written here, so the smoke
+test never contacts PyPI.
 Exits non-zero with a message on the first failure.
 """
 
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import zipfile
 from pathlib import Path
 
 
@@ -32,6 +34,15 @@ def run(cmd: list[str], cwd: Path, expect: int = 0) -> subprocess.CompletedProce
     if result.returncode != expect:
         raise SystemExit(f"FAILED: exit code {result.returncode}, expected {expect}: {' '.join(cmd)}")
     return result
+
+
+def write_wheel(directory: Path, name: str, version: str, source: str) -> None:
+    with zipfile.ZipFile(directory / f"{name}-{version}-py3-none-any.whl", "w") as archive:
+        archive.writestr(f"{name}/__init__.py", source)
+        info = f"{name}-{version}.dist-info"
+        archive.writestr(f"{info}/METADATA", f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+        archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        archive.writestr(f"{info}/RECORD", "")
 
 
 def main() -> int:
@@ -75,6 +86,18 @@ def main() -> int:
         statuses = {d["distribution"]: d["status"] for d in floor["dependencies"]}
         if statuses != {"packaging": "UNKNOWN"}:
             raise SystemExit(f"FAILED: unexpected floor result {statuses}")
+
+        wheels = work / "smokekit-wheels"
+        wheels.mkdir()
+        write_wheel(wheels, "smokekit", "1.0", "def old(x):\n    return x\n\ndef keep(x, y=1):\n    return x\n")
+        write_wheel(wheels, "smokekit", "2.0", "def keep(x, y=1):\n    return x\n")
+        breaking = work / "breaking"
+        breaking.mkdir()
+        (breaking / "app.py").write_text("import smokekit\nsmokekit.old(1)\nsmokekit.keep(2)\n", encoding="utf-8")
+        out = run([*samanta_cmd, "break", "smokekit", "--from", "1.0", "--find-links", str(wheels), "--no-cache", "--format", "json"], breaking, expect=1).stdout
+        found = [(f["code"], f["subject"]) for f in json.loads(out)["findings"]]
+        if found != [("api-removed", "smokekit.old")]:
+            raise SystemExit(f"FAILED: unexpected break findings {found}")
 
         tests = work / "pytest_recording"
         shutil.copytree(repo / "examples" / "pytest_recording", tests, ignore=shutil.ignore_patterns(".samanta", "__pycache__"))

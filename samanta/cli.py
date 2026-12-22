@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="samanta",
         description="SAMANTA - record, replay and compare how your code uses third-party libraries; "
-        "map the APIs it uses (surface) and check its minimum versions (floor).",
+        "map the APIs it uses (surface), check its minimum versions (floor) and what an upgrade breaks (break).",
     )
     parser.add_argument("--version", action="version", version=f"samanta {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
@@ -122,6 +122,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output", "-o", metavar="FILE", help="write the JSON report to FILE")
     p.add_argument("--verbose", "-v", action="store_true", help="show every API and inspected version")
     _add_format(p)
+
+    from samanta.commands import COMMANDS
+
+    for command in COMMANDS:
+        command.add_parser(sub, _add_format)
     return parser
 
 
@@ -147,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return EXIT_USAGE
-    handler = _HANDLERS[args.command]
+    handler = _HANDLERS.get(args.command) or _command_handler(args.command)
     try:
         return handler(args, command) if args.command == "record" else handler(args)
     except CliError as exc:
@@ -479,6 +484,12 @@ def _write_file(path: str, text: str, what: str, quiet: bool = False) -> None:
         raise CliError(f"could not write the {what} to {path}: {exc}") from exc
     # With --format json, stdout carries only the JSON document.
     print(f"{what} written to {path}", file=sys.stderr if quiet else sys.stdout)
+
+
+def _command_handler(name: str) -> Any:
+    from samanta.commands import COMMANDS
+
+    return next(command.run for command in COMMANDS if command.NAME == name)
 
 
 _HANDLERS = {

@@ -11,9 +11,13 @@ samanta/
   __init__.py              public API (lazy): record, Recorder, replay, compare, load_tape, Tape,
                            analyze_surface, analyze_floor
   __main__.py              python -m samanta
-  cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare, surface, floor)
+  cli.py                   argparse CLI (init, deps, record, report, tapes, replay, compare, surface, floor);
+                           registers the 2.0 commands from commands/
   config.py                samanta.toml / [tool.samanta] loading and validation
-  reporting.py             text, JSON summaries and JUnit XML for every command
+  reporting.py             text, JSON summaries and JUnit XML for the 1.x commands
+  evidence.py              (2.0) Finding / Evidence / Location: the evidence model shared by the intelligence engines
+  commands/                (2.0) one module per new CLI command (break)
+  reports/                 (2.0) text formatters for the new commands
   core/
     instrumentation.py     import hook, attribute wrapping, caller-frame classification, wrapper trampoline
     recorder.py            Recorder: call records, tape construction
@@ -30,6 +34,8 @@ samanta/
     api_surface.py         SURFACE: scope-aware analysis of the project's references to dependencies
     releases.py            release listings (PyPI JSON API, local dirs), safe archive reading, SQLite cache
     dependency_floor.py    FLOOR: requirements from SURFACE checked against historical snapshots
+    api_diff.py            (2.0) API DIFF: public-API and signature diff of two snapshots, as data
+    breaking.py            (2.0) BREAK: API DIFF mapped onto the project's SURFACE usage, as findings
   storage/
     tape.py                tape file format, atomic save, lookup
     metadata.py            environment and package-version metadata
@@ -475,6 +481,48 @@ conventions. Every JSON document has `kind` and `samanta_version`. Exit
 code 1 means "differences / problems found", 2 a usage error, and 3 an
 internal error. SURFACE can read tapes (`--tape`), so the observed calls of
 RECORD and the static references meet in one report.
+
+## The 2.0 intelligence layer: evidence model and BREAK
+
+The design for 2.0 is in [design/samanta-2.0-blueprint.md](design/samanta-2.0-blueprint.md).
+What exists so far:
+
+* **Evidence model** (`evidence.py`, [evidence-model.md](evidence-model.md)).
+  Findings carry a certainty (`confirmed`, `possible`, `unknown`,
+  `estimate`), a fixed severity per code, locations, and at least one
+  evidence item. Ids are content hashes, so output is deterministic and
+  diffable.
+* **Snapshot format 2.** The static parser now records each parameter's
+  default as source text (`ast.unparse`, at most 200 characters) and static
+  deprecation declarations (`@deprecated(...)`, or a top-level
+  `warnings.warn(..., DeprecationWarning | PendingDeprecationWarning |
+  FutureWarning)`). `SNAPSHOT_FORMAT` went from 1 to 2, so cached format-1
+  snapshots are ignored and re-parsed on next use. Both fields are optional
+  in the JSON.
+* **API DIFF** (`analyzers/api_diff.py`): pure functions over two
+  `ApiIndex` objects.
+  - `compare_name` diffs one dotted name.
+  - `param_changes` diffs two signatures: removed, absorbed by `**kwargs`,
+    new required or optional, lost default, became keyword-only or
+    positional-only, moved, default changed, `*args` or `**kwargs` removed.
+  - `public_names` enumerates a release's public API.
+  - `missing_required` complements `call_fits`, which checks keyword names
+    and positional capacity but not missing required arguments. FLOOR's
+    behaviour is unchanged.
+* **BREAK** (`analyzers/breaking.py`, [break.md](break.md)) runs in four
+  steps:
+  1. Load two releases through the same `ReleaseHistory`, cache and offline
+     mode as FLOOR.
+  2. Run SURFACE again with the baseline release's index supplied
+     (`analyze_surface(indexes=...)`), plus `import_hints` for a
+     distribution that is neither installed nor declared. Usage is then
+     resolved as of the version being upgraded from.
+  3. Check every used name and every call shape against both releases.
+  4. Report findings. Anything it cannot decide is reported as `unknown` or
+     "not assessed".
+* **CLI registry.** New commands live in `samanta/commands/` (`NAME`,
+  `add_parser`, `run`). `cli.py` registers them after the 1.x commands, which
+  are unchanged.
 
 ## Security notes
 

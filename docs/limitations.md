@@ -107,6 +107,24 @@ limitation from a bug. The capability pages have the details.
   reported as unreadable.
 * The `samanta floor --fix` rewrite of `pyproject.toml` is not implemented.
 
+## BREAK (2.0 development line)
+
+* **Names and signatures, not behaviour.** A function whose signature is
+  unchanged but whose results differ is not reported. Use record and replay
+  for that.
+* Compiled modules without stubs are `unknown`, never "removed".
+* Defaults are compared as source text (truncated at 200 characters).
+  Equivalent expressions written differently count as changed.
+* Only static deprecation declarations are seen (`@deprecated`, a top-level
+  `warnings.warn` with a deprecation category).
+* **Usage comes from SURFACE, so its limits apply.** Unresolved references
+  are counted and shown, not checked. Calls seen only in tapes are checked
+  for existence, not call shape.
+* Overridden or inherited methods in project subclasses are not checked
+  against new base-class signatures.
+* It needs both releases: from the index, `--find-links` or the cache.
+  Without them the command exits 2 instead of reporting nothing.
+
 ## Security
 
 * Secret redaction is heuristic (names and recognisable formats).

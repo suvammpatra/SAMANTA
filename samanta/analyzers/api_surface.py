@@ -34,7 +34,7 @@ import ast
 import fnmatch
 import os
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -266,6 +266,8 @@ def analyze_surface(
     exclude: Sequence[str] = (),
     tapes: Iterable[Any] = (),
     check_installed: bool = True,
+    import_hints: Mapping[str, str] | None = None,
+    indexes: Mapping[str, ApiIndex] | None = None,
 ) -> SurfaceReport:
     """Map the third-party API surface of the project in ``project_dir``.
 
@@ -274,20 +276,28 @@ def analyze_surface(
     to skip; ``tapes`` are :class:`~samanta.storage.tape.Tape` objects whose
     recorded calls are merged in as observed usage; ``check_installed``
     looks every API up in the installed distribution's static index.
+    ``import_hints`` maps top-level import names to distribution names for
+    imports that neither installed metadata nor the declarations explain
+    (used by BREAK, which is told the distribution's name). ``indexes``
+    supplies the static index to use for some distributions instead of the
+    installed one (BREAK passes the index of the baseline release).
     """
     root = Path(project_dir).resolve()
     deps = analyze_project(root)
     report = SurfaceReport(project_dir=root, project_name=deps.project_name)
     files = list(_discover(root, [Path(p) for p in paths], exclude))
     report.first_party = _first_party_names(root, files)
-    mapper = _DependencyMapper(deps, report)
-    indexes: dict[str, ApiIndex | None] = {}
+    mapper = _DependencyMapper(deps, report, import_hints or {})
+    supplied = {canonicalize_name(name): index for name, index in (indexes or {}).items()}
+    loaded: dict[str, ApiIndex | None] = {}
 
     def index_for(distribution: str) -> ApiIndex | None:
-        if distribution not in indexes:
+        if distribution in supplied:
+            return supplied[distribution]
+        if distribution not in loaded:
             source = installed_source(distribution) if check_installed else None
-            indexes[distribution] = ApiIndex(source) if source is not None else None
-        return indexes[distribution]
+            loaded[distribution] = ApiIndex(source) if source is not None else None
+        return loaded[distribution]
 
     for path in files:
         relative = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()
@@ -378,8 +388,9 @@ def _first_party_names(root: Path, files: list[Path]) -> set[str]:
 class _DependencyMapper:
     """Which distribution provides a top-level import name (installed metadata, then declarations)."""
 
-    def __init__(self, deps: Any, report: SurfaceReport) -> None:
+    def __init__(self, deps: Any, report: SurfaceReport, hints: Mapping[str, str]) -> None:
         self.report = report
+        self.hints = {top: canonicalize_name(dist) for top, dist in hints.items()}
         self.index = import_name_index()
         self.declared: dict[str, list[dict[str, str]]] = {}
         self.declared_import_guess: dict[str, str] = {}
@@ -403,6 +414,9 @@ class _DependencyMapper:
         elif top in self.declared_import_guess:
             dist = self.declared_import_guess[top]
             mapping = "guessed from the declared name (distribution not installed)"
+        elif top in self.hints:
+            dist = self.hints[top]
+            mapping = "named by the caller (distribution neither installed nor declared)"
         else:
             mapping = ""
         if dist is not None:

@@ -48,6 +48,9 @@ _TRANSPARENT_DECORATORS = {
     "typing_extensions.deprecated", "warnings.deprecated", "functools.wraps", "wraps",
 }
 _PROPERTY_DECORATORS = {"property", "functools.cached_property", "cached_property"}
+_DEPRECATED_DECORATORS = {"deprecated", "typing_extensions.deprecated", "warnings.deprecated"}
+_DEPRECATION_CATEGORIES = {"DeprecationWarning", "PendingDeprecationWarning", "FutureWarning"}
+MAX_DEFAULT_TEXT = 200
 
 
 # ---------------------------------------------------------------------------
@@ -59,13 +62,18 @@ class Param:
     name: str
     kind: str  # "positional-only" | "positional" | "var-positional" | "keyword-only" | "var-keyword"
     has_default: bool
+    default: str | None = None  # source text of the default (ast.unparse, truncated), when there is one
 
     def to_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "kind": self.kind, "default": self.has_default}
+        data: dict[str, Any] = {"name": self.name, "kind": self.kind, "default": self.has_default}
+        if self.default is not None:
+            data["default_text"] = self.default
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Param:
-        return cls(data["name"], data["kind"], bool(data["default"]))
+        text = data.get("default_text")
+        return cls(data["name"], data["kind"], bool(data["default"]), text if isinstance(text, str) else None)
 
 
 @dataclass
@@ -84,6 +92,7 @@ class Symbol:
     members: dict[str, Symbol] = field(default_factory=dict)
     enter_returns_self: bool = False
     overloads: list[list[Param]] = field(default_factory=list)
+    deprecated: str | None = None  # how deprecation was declared, e.g. "@deprecated: use g()"
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"kind": self.kind, "line": self.line}
@@ -107,6 +116,8 @@ class Symbol:
             data["enter_returns_self"] = True
         if self.overloads:
             data["overloads"] = [[p.to_dict() for p in ps] for ps in self.overloads]
+        if self.deprecated is not None:
+            data["deprecated"] = self.deprecated
         return data
 
     @classmethod
@@ -124,6 +135,7 @@ class Symbol:
             members={name: cls.from_dict(m) for name, m in data.get("members", {}).items()},
             enter_returns_self=bool(data.get("enter_returns_self")),
             overloads=[[Param.from_dict(p) for p in ps] for ps in data.get("overloads", [])],
+            deprecated=data["deprecated"] if isinstance(data.get("deprecated"), str) else None,
         )
 
 
@@ -295,20 +307,64 @@ def _annotation_name(node: ast.AST | None) -> str | None:
     return _dotted(node)
 
 
+def _default_text(node: ast.expr | None) -> str | None:
+    if node is None:
+        return None
+    try:
+        text = ast.unparse(node)
+    except (ValueError, TypeError, RecursionError):  # unparse cannot render every tree; the default stays unknown
+        return None
+    return text if len(text) <= MAX_DEFAULT_TEXT else text[: MAX_DEFAULT_TEXT - 3] + "..."
+
+
 def _params(args: ast.arguments) -> list[Param]:
     result: list[Param] = []
     positional = list(args.posonlyargs) + list(args.args)
     defaults_start = len(positional) - len(args.defaults)
     for index, arg in enumerate(positional):
         kind = "positional-only" if index < len(args.posonlyargs) else "positional"
-        result.append(Param(arg.arg, kind, index >= defaults_start))
+        default = args.defaults[index - defaults_start] if index >= defaults_start else None
+        result.append(Param(arg.arg, kind, default is not None, _default_text(default)))
     if args.vararg is not None:
         result.append(Param(args.vararg.arg, "var-positional", False))
     for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=False):
-        result.append(Param(arg.arg, "keyword-only", default is not None))
+        result.append(Param(arg.arg, "keyword-only", default is not None, _default_text(default)))
     if args.kwarg is not None:
         result.append(Param(args.kwarg.arg, "var-keyword", False))
     return result
+
+
+def _message(node: ast.Call) -> str | None:
+    first = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "message"), None)
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        text = " ".join(first.value.split())
+        return text if len(text) <= MAX_DEFAULT_TEXT else text[: MAX_DEFAULT_TEXT - 3] + "..."
+    return None
+
+
+def _deprecation(decorators: list[ast.expr], body: list[ast.stmt]) -> str | None:
+    """How a function or class declares its deprecation, if it does so statically.
+
+    Recognised: a ``@deprecated(...)`` decorator (PEP 702, ``warnings`` or
+    ``typing_extensions``), and ``warnings.warn(msg, DeprecationWarning |
+    PendingDeprecationWarning | FutureWarning)`` as a top-level statement of
+    the body (not nested in a branch, which would be conditional).
+    """
+    for decorator in decorators:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if _dotted(target) in _DEPRECATED_DECORATORS:
+            message = _message(decorator) if isinstance(decorator, ast.Call) else None
+            return "@deprecated" + (f": {message}" if message else "")
+    for statement in body:
+        call = statement.value if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) else None
+        if call is None or _dotted(call.func) not in ("warnings.warn", "warn"):
+            continue
+        category = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "category"), None)
+        name = _dotted(category) if category is not None else None
+        if name is not None and name.rsplit(".", 1)[-1] in _DEPRECATION_CATEGORIES:
+            message = _message(call)
+            return f"warns {name.rsplit('.', 1)[-1]}" + (f": {message}" if message else "")
+    return None
 
 
 class _Collector:
@@ -381,7 +437,7 @@ class _Collector:
         uncertain = any(d not in _TRANSPARENT_DECORATORS for d in decorators)
         symbol = Symbol(
             "function", node.lineno, params=params, signature_uncertain=uncertain, is_async=isinstance(node, ast.AsyncFunctionDef),
-            method_kind=method_kind, returns=_annotation_name(node.returns),
+            method_kind=method_kind, returns=_annotation_name(node.returns), deprecated=_deprecation(node.decorator_list, node.body),
         )
         if any(d in ("overload", "typing.overload") for d in decorators):
             existing = names.get(node.name)
@@ -401,7 +457,9 @@ class _Collector:
             ) or _annotation_name(node.returns) in ("Self", "typing.Self", "typing_extensions.Self")
 
     def _class(self, node: ast.ClassDef) -> Symbol:
-        symbol = Symbol("class", node.lineno, bases=[b for b in (_dotted(base) for base in node.bases) if b])
+        symbol = Symbol(
+            "class", node.lineno, bases=[b for b in (_dotted(base) for base in node.bases) if b], deprecated=_deprecation(node.decorator_list, []),
+        )
         self.visit_body(node.body, symbol.members, class_scope=True, owner=symbol)
         return symbol
 
