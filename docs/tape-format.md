@@ -6,8 +6,13 @@ undecodable file names) survive. Strict JSON: no `NaN`/`Infinity` literals.
 `samanta` refuses to load files whose `format` is not `"samanta-tape"` or
 whose `format_version` it does not support, and validates the structure
 (field types of every call, limits, regular expressions) before use; a
-malformed tape is rejected with the reason. Until 1.0 the version will be
-bumped on any incompatible change. The hardening phase added `effects`,
+malformed tape is rejected with the reason.
+
+**Stability (from 1.0.0).** Format version 1 is stable. Every 1.x release
+loads every version-1 tape, including those written by 0.1 and 0.2 (a tape
+recorded by 0.1.0.dev0 is part of the test suite). New fields may be added,
+always optional. An incompatible change would get a new `format_version` and
+a new major release of SAMANTA. The hardening phase added `effects`,
 `receiver_after`, `produced_by` and new value fields. Release 0.2 added
 `stream`, `async`, `threads_started`, `produced_path`,
 `warning_attribution`, the `native` effect category and `sha256_omitted`.

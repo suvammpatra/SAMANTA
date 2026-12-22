@@ -2,8 +2,12 @@
 
 ## Supported versions
 
-SAMANTA is pre-alpha (0.x development releases). Only the latest code on the
-`main` branch receives fixes.
+| Version | Supported |
+| --- | --- |
+| 1.x (latest minor release) | yes |
+| 0.x development versions | no |
+
+Security fixes are released as 1.x patch releases.
 
 ## Reporting a vulnerability
 

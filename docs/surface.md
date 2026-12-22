@@ -10,7 +10,7 @@ dependency's code.
 ```console
 $ cd examples/basic_recording
 $ samanta surface
-SAMANTA surface: basic_recording (E:\SAMANTA\examples\basic_recording)
+SAMANTA surface: basic_recording (/home/you/SAMANTA/examples/basic_recording)
 Files analysed: 1
 Coverage: 100.0% of references to dependencies were resolved to a named API
 
@@ -147,7 +147,7 @@ type) is added with `static_references: 0`. So the JSON distinguishes:
 ```json
 {
   "kind": "surface",
-  "samanta_version": "0.2.0.dev0",
+  "samanta_version": "1.0.0",
   "project_dir": "...", "project_name": "...",
   "files_analyzed": 35, "file_errors": [{"file": "bad.py", "error": "SyntaxError: ..."}],
   "coverage": 0.93,

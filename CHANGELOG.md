@@ -1,9 +1,44 @@
 # Changelog
 
 All notable changes to SAMANTA are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow PEP 440.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow PEP 440 and, from 1.0.0, semantic versioning
+(see "Stability" in the README).
 
-## 0.2.0.dev0 (unreleased)
+## 1.0.0 (2026-12-22)
+
+First stable release, and the first release published to PyPI. It contains
+all the work listed under 0.2.0.dev0 and 0.1.0.dev0 below. No new features
+were added for 1.0.0; this release adds a stability contract, release
+engineering and corrections.
+
+### Stability
+- The public API in [docs/api-reference.md](docs/api-reference.md), the CLI
+  commands, options and exit codes, configuration keys, the JSON report
+  fields and tape format version 1 now follow semantic versioning. Text
+  output is not covered. See "Stability" in the README.
+- Tape format version 1 is frozen: every 1.x release loads tapes written by
+  0.1 and 0.2. A tape recorded by 0.1.0.dev0 is now a test fixture
+  (`tests/test_compatibility.py`), and it loads, replays and compares.
+
+### Packaging
+- `pip install samanta`. Classifier "Production/Stable", project URLs, a
+  maintainer, `SECURITY.md` and `scripts/` included in the sdist. README
+  links are absolute so they work on PyPI.
+- `.github/workflows/release.yml` builds the sdist and wheel, runs
+  `twine check --strict`, checks that the tag matches the version,
+  smoke-tests the installed wheel, and publishes with PyPI Trusted
+  Publishing (no stored token): to TestPyPI on a manual run and to PyPI when
+  a GitHub Release is published. See [docs/releasing.md](docs/releasing.md).
+- Verified minimum dependencies: the suite passes with `packaging==23.0`;
+  the pytest plugin works with pytest 7.0 and newer.
+
+### Fixed
+- `docs/api-reference.md` listed replay statuses in uppercase and gave
+  `ReplayReport` a `summary` attribute. Statuses are the lowercase strings
+  `"match"`, `"changed"` and so on (the text report prints them in
+  uppercase), and the counts are `count(status)` and `to_dict()["summary"]`.
+
+## 0.2.0.dev0 (development version, not released)
 
 SURFACE and FLOOR, completion of the recording and replay core, a second
 security audit, and cross-platform CI. Every defect, with its regression

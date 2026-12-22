@@ -33,7 +33,7 @@ Package versions changed since recording:
 Summary: 2 matched, 3 changed, 0 nondeterministic, 0 skipped
 ```
 
-(That output is from [`examples/version_drift`](examples/version_drift), shortened.)
+(That output is from [`examples/version_drift`](https://github.com/suvammpatra/SAMANTA/tree/main/examples/version_drift), shortened.)
 
 And for minimum versions:
 
@@ -50,28 +50,31 @@ tinyhttp: TOO_LOW - 3 used API(s) are missing or incompatible in 1.0 (...)
     in the declared floor 1.0: signature (the call at app.py:7 does not fit: no parameter named 'timeout')
 ```
 
-(That is from [`examples/dependency_intelligence`](examples/dependency_intelligence), shortened.)
+(That is from [`examples/dependency_intelligence`](https://github.com/suvammpatra/SAMANTA/tree/main/examples/dependency_intelligence), shortened.)
 
 Local-first: no cloud service, no API keys, no GPU. One runtime dependency
 (`packaging`). Only `samanta floor` uses the network: it reads release
 metadata and files from PyPI (or your index), caches what it learns, and
 works offline from the cache or from a local directory of wheels.
 
-> **Status: pre-alpha (0.2.0.dev0).** All five capabilities work and are
-> tested, within the limits documented below. Not yet published to PyPI. The
-> tape format may change before 1.0.
+> **Status: stable (1.0.0).** The public Python API, the CLI, tape format
+> version 1 and the JSON report fields follow semantic versioning: see
+> [Stability](#stability). All five capabilities are tested on Linux, macOS
+> and Windows with Python 3.11 to 3.14, within the limits documented below.
 
 ## Installation
 
-From a checkout (SAMANTA is not on PyPI yet):
-
 ```console
-pip install .            # or: uv pip install .
+pip install samanta          # or: uv pip install samanta
 ```
+
+From a checkout: `pip install .`
 
 Install SAMANTA **into the same environment as the project you want to
 record**: it runs your code in-process, inside its own interpreter.
-Requires Python 3.11+ (see "Tested platforms").
+Requires Python 3.11+. The only dependency is `packaging>=23.0`. The pytest
+plugin works with pytest 7.0 or newer, and pytest is not installed by
+SAMANTA.
 
 ## Quick start
 
@@ -105,10 +108,10 @@ internal SAMANTA error. Every report is also available as JSON
 | `samanta tapes` | List recorded tapes. |
 | `samanta replay [TAPE] [--context TEST] [--include P] [--exclude P] [--allow CATEGORY] [--isolate] [--timeout S] [--check-determinism] [--strict] [--json FILE] [--junit FILE] [-v]` | Re-execute replayable calls against the installed libraries and compare outcomes; `--context` replays one pytest test's calls. Calls whose recording shows side effects other than file reads are skipped unless allowed with `--allow`. |
 | `samanta compare BASELINE CANDIDATE [--strict] [--json FILE] [--junit FILE]` | Align two tapes by (target, arguments) and report changed, missing and new calls. |
-| `samanta surface [PATH] [--tape NAME] [--exclude GLOB] [--output FILE]` | Static map of the third-party APIs the code names: per dependency, each API with its status in the installed version, locations, unresolved references, coverage; undeclared and unused dependencies. [docs/surface.md](docs/surface.md) |
-| `samanta floor [-d DIST] [--explain DIST] [--strict] [--offline] [--find-links DIR]` | Check declared minimum versions against the APIs used: `VERIFIED`, `TOO_LOW`, `OVER_TIGHT`, `PARTIALLY_ANALYZABLE` or `UNKNOWN`, each with evidence. [docs/floor.md](docs/floor.md) |
+| `samanta surface [PATH] [--tape NAME] [--exclude GLOB] [--output FILE]` | Static map of the third-party APIs the code names: per dependency, each API with its status in the installed version, locations, unresolved references, coverage; undeclared and unused dependencies. [docs/surface.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/surface.md) |
+| `samanta floor [-d DIST] [--explain DIST] [--strict] [--offline] [--find-links DIR]` | Check declared minimum versions against the APIs used: `VERIFIED`, `TOO_LOW`, `OVER_TIGHT`, `PARTIALLY_ANALYZABLE` or `UNKNOWN`, each with evidence. [docs/floor.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/floor.md) |
 
-Full reference: [docs/cli.md](docs/cli.md). Configuration: [docs/configuration.md](docs/configuration.md).
+Full reference: [docs/cli.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/cli.md). Configuration: [docs/configuration.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/configuration.md).
 
 ### pytest
 
@@ -141,8 +144,8 @@ surface = samanta.analyze_surface(".")        # SurfaceReport
 floor = samanta.analyze_floor(".")            # FloorReport (contacts the index unless offline/find_links)
 ```
 
-See [examples/programmatic_api.py](examples/programmatic_api.py) and
-[docs/api-reference.md](docs/api-reference.md).
+See [examples/programmatic_api.py](https://github.com/suvammpatra/SAMANTA/blob/main/examples/programmatic_api.py) and
+[docs/api-reference.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/api-reference.md).
 
 ## What gets recorded
 
@@ -156,7 +159,7 @@ For every call **from your project's code** into a configured package:
   Warnings are still displayed exactly as they would be without SAMANTA;
 * the call's side effects, observed through Python audit hooks: file reads
   and writes, network, subprocesses, SQLite databases, environment changes,
-  `ctypes` use (see [docs/replay-safety.md](docs/replay-safety.md));
+  `ctypes` use (see [docs/replay-safety.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/replay-safety.md));
 * for calls on objects: the object's state before and after the call, and
   which earlier recorded call produced the object, including objects
   returned inside lists, dicts or attributes;
@@ -180,7 +183,7 @@ masked inside every recorded string. The value patterns run in linear time.
 User-supplied patterns are checked for catastrophic backtracking. Redaction
 is still heuristic: review tapes before sharing them.
 
-Details: [docs/architecture.md](docs/architecture.md), [docs/tape-format.md](docs/tape-format.md).
+Details: [docs/architecture.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/architecture.md), [docs/tape-format.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/tape-format.md).
 
 ## Limitations (read before relying on it)
 
@@ -192,7 +195,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/tape-format.md](doc
   C client libraries, libcurl, ...) and writes on already-open handles are
   invisible to it. Threads a replayed library starts are policed while the
   replay runs. It is a safety net, not a sandbox: only replay tapes you
-  trust. Details and evidence: [docs/replay-safety.md](docs/replay-safety.md).
+  trust. Details and evidence: [docs/replay-safety.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/replay-safety.md).
 * **Replay covers functions, constructors, static methods, class methods,
   async functions, generators** (iterated as far as the recording did) **and
   methods called on objects that a recorded call created** (e.g.
@@ -236,7 +239,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/tape-format.md](doc
   boundary releases are always checked directly. FLOOR never edits
   `pyproject.toml`.
 
-All limitations in one place: [docs/limitations.md](docs/limitations.md).
+All limitations in one place: [docs/limitations.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/limitations.md).
 
 ## Tested platforms
 
@@ -244,19 +247,38 @@ The test suite (unit, integration, CLI subprocess, pytest-plugin, example,
 security, SURFACE and FLOOR tests) runs in GitHub Actions on **Ubuntu,
 macOS and Windows × CPython 3.11, 3.12, 3.13 and 3.14**. Each of the 12 jobs
 also builds the wheel, installs it into a clean environment and smoke-tests
-the installed CLI and pytest plugin. Results of the latest run are on the
-repository's Actions page. Before 0.2.0.dev0 was handed over, the suite
-passed locally on Windows 11 and Ubuntu (WSL) with all four Python versions
-(see the CHANGELOG for the exact results). macOS is covered by CI only. Real-library checks: replay against `packaging` 21.3, 22.0 and
-26.4, and FLOOR against the real PyPI history of `packaging`
-(`SAMANTA_NETWORK_TESTS=1 uv run pytest -m network`).
+the installed CLI and pytest plugin. The exact results for each release are
+in the [CHANGELOG](https://github.com/suvammpatra/SAMANTA/blob/main/CHANGELOG.md). Other checks:
+* the suite also passes with the oldest supported `packaging` (23.0) and
+  with pytest 7.0 for the plugin;
+* tapes written by 0.1 still load and replay;
+* replay was run against real `packaging` 21.3, 22.0 and 26.4;
+* FLOOR was run against the real PyPI history of `packaging`
+  (`SAMANTA_NETWORK_TESTS=1 uv run pytest -m network`).
+
+## Stability
+
+From 1.0.0, SAMANTA follows [semantic versioning](https://semver.org/).
+These are stable, and change incompatibly only in a new major version:
+
+* the Python API listed in [docs/api-reference.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/api-reference.md);
+* CLI commands, options and exit codes;
+* configuration keys;
+* tape format version 1: tapes written by 1.x, and by 0.1/0.2, load in
+  every 1.x release;
+* the fields of the `--format json` documents.
+
+Minor releases may add commands, options, JSON fields and tape fields. Not
+covered: the wording and layout of text output, and modules and names not
+in the API reference. A behaviour change that a correct analysis requires,
+such as stricter tape validation for security, is listed in the CHANGELOG.
 
 ## Roadmap
 
 All five capabilities exist. Next: behavioural confirmation of floors
 (replay a tape against the inferred floor in a throwaway environment),
 compatibility matrices across versions, and `floor --fix`. See
-[docs/roadmap.md](docs/roadmap.md).
+[docs/roadmap.md](https://github.com/suvammpatra/SAMANTA/blob/main/docs/roadmap.md).
 
 ## Development
 
@@ -266,5 +288,5 @@ uv run pytest                # full test suite
 uv run ruff check .
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
-License: MIT ([LICENSE](LICENSE)).
+See [CONTRIBUTING.md](https://github.com/suvammpatra/SAMANTA/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/suvammpatra/SAMANTA/blob/main/SECURITY.md).
+License: MIT ([LICENSE](https://github.com/suvammpatra/SAMANTA/tree/main/LICENSE)).

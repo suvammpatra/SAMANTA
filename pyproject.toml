@@ -11,9 +11,11 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "SAMANTA contributors" }]
+maintainers = [{ name = "Suvam Patra" }]
 keywords = ["dependencies", "recording", "replay", "testing", "compatibility", "upgrades", "static-analysis", "minimum-versions"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
     "Framework :: Pytest",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
@@ -28,6 +30,13 @@ classifiers = [
 ]
 dependencies = ["packaging>=23.0"]
 
+[project.urls]
+Homepage = "https://github.com/suvammpatra/SAMANTA"
+Documentation = "https://github.com/suvammpatra/SAMANTA/tree/main/docs"
+Source = "https://github.com/suvammpatra/SAMANTA"
+Issues = "https://github.com/suvammpatra/SAMANTA/issues"
+Changelog = "https://github.com/suvammpatra/SAMANTA/blob/main/CHANGELOG.md"
+
 [project.scripts]
 samanta = "samanta.cli:main"
 
@@ -41,7 +50,7 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 path = "samanta/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["samanta", "tests", "docs", "examples", "README.md", "LICENSE", "CHANGELOG.md", "CONTRIBUTING.md"]
+include = ["samanta", "tests", "docs", "examples", "scripts", "README.md", "LICENSE", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["samanta"]

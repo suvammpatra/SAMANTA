@@ -1,0 +1,1556 @@
+{
+  "format": "samanta-tape",
+  "format_version": 1,
+  "metadata": {
+    "created_at": "2026-12-22T17:00:30.797725+00:00",
+    "finished_at": "2026-12-22T17:00:30.820973+00:00",
+    "command": [
+      "python",
+      "app.py"
+    ],
+    "project_roots": [
+      "/project/examples/basic_recording"
+    ],
+    "packages": {
+      "packaging": {
+        "distributions": [
+          {
+            "distribution": "packaging",
+            "version": "26.4"
+          }
+        ]
+      }
+    },
+    "environment": {
+      "samanta_version": "0.1.0.dev0",
+      "python_version": "3.13.9",
+      "python_implementation": "CPython",
+      "python_executable": "/venv/bin/python",
+      "platform": "Windows-11-10.0.26300-SP0"
+    },
+    "limits": {
+      "max_depth": 6,
+      "max_items": 100,
+      "max_string": 10000,
+      "max_repr": 500,
+      "redact_keys": [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "authorization",
+        "auth",
+        "cookie",
+        "credential",
+        "private_key"
+      ],
+      "redact_values": true,
+      "redact_patterns": [],
+      "call_repr": true
+    },
+    "capture_warnings": true,
+    "capture_effects": true,
+    "max_calls": 100000,
+    "dropped_calls": 0
+  },
+  "instrumentation": {
+    "modules": [
+      "packaging",
+      "packaging._elffile",
+      "packaging._manylinux",
+      "packaging._musllinux",
+      "packaging._parser",
+      "packaging._ranges",
+      "packaging._tokenizer",
+      "packaging.markers",
+      "packaging.requirements",
+      "packaging.specifiers",
+      "packaging.tags",
+      "packaging.utils",
+      "packaging.version"
+    ],
+    "wrapped_count": 87,
+    "skipped": []
+  },
+  "errors": [],
+  "calls": [
+    {
+      "id": 1,
+      "parent_id": null,
+      "target": "packaging.specifiers:SpecifierSet.__init__",
+      "kind": "constructor",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 10,
+        "function": "<module>"
+      },
+      "receiver": {
+        "$type": "instance-under-construction",
+        "class": "packaging.specifiers.SpecifierSet"
+      },
+      "args": [
+        ">=1.0,<3"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": {
+          "$type": "object",
+          "class": "packaging.specifiers.SpecifierSet",
+          "repr": "<SpecifierSet('<3,>=1.0')>",
+          "state": {
+            "_canonicalized": true,
+            "_has_arbitrary": false,
+            "_is_unsatisfiable": null,
+            "_prereleases": null,
+            "_ranges": null,
+            "_specs": {
+              "$type": "tuple",
+              "items": [
+                {
+                  "$type": "object",
+                  "class": "packaging.specifiers.Specifier",
+                  "repr": "<Specifier('<3')>",
+                  "state": {
+                    "_canonical_spec_cache": {
+                      "$type": "tuple",
+                      "items": [
+                        "<",
+                        "3"
+                      ]
+                    },
+                    "_prereleases": null,
+                    "_ranges": null,
+                    "_spec": {
+                      "$type": "tuple",
+                      "items": [
+                        "<",
+                        "3"
+                      ]
+                    },
+                    "_spec_version": {
+                      "$type": "object",
+                      "class": "packaging.version.Version",
+                      "repr": "<Version('3')>",
+                      "state": {
+                        "_dev": null,
+                        "_epoch": 0,
+                        "_hash_cache": null,
+                        "_key_cache": null,
+                        "_local": null,
+                        "_post": null,
+                        "_pre": null,
+                        "_release": {
+                          "$type": "tuple",
+                          "items": [
+                            3
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "$type": "object",
+                  "class": "packaging.specifiers.Specifier",
+                  "repr": "<Specifier('>=1.0')>",
+                  "state": {
+                    "_canonical_spec_cache": {
+                      "$type": "tuple",
+                      "items": [
+                        ">=",
+                        "1"
+                      ]
+                    },
+                    "_prereleases": null,
+                    "_ranges": null,
+                    "_spec": {
+                      "$type": "tuple",
+                      "items": [
+                        ">=",
+                        "1.0"
+                      ]
+                    },
+                    "_spec_version": {
+                      "$type": "object",
+                      "class": "packaging.version.Version",
+                      "repr": "<Version('1.0')>",
+                      "state": {
+                        "_dev": null,
+                        "_epoch": 0,
+                        "_hash_cache": null,
+                        "_key_cache": null,
+                        "_local": null,
+                        "_post": null,
+                        "_pre": null,
+                        "_release": {
+                          "$type": "tuple",
+                          "items": [
+                            1,
+                            0
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.3285
+    },
+    {
+      "id": 2,
+      "parent_id": null,
+      "target": "packaging.version:parse",
+      "kind": "function",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 14,
+        "function": "<module>"
+      },
+      "receiver": null,
+      "args": [
+        "1.4.2"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('1.4.2')>",
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": null,
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                1,
+                4,
+                2
+              ]
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.2593
+    },
+    {
+      "id": 3,
+      "parent_id": null,
+      "target": "packaging.specifiers:SpecifierSet.contains",
+      "kind": "method",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 18,
+        "function": "<module>"
+      },
+      "receiver": {
+        "$type": "object",
+        "class": "packaging.specifiers.SpecifierSet",
+        "repr": "<SpecifierSet('<3,>=1.0')>",
+        "produced_by": 1,
+        "state": {
+          "_canonicalized": true,
+          "_has_arbitrary": false,
+          "_is_unsatisfiable": null,
+          "_prereleases": null,
+          "_ranges": null,
+          "_specs": {
+            "$type": "tuple",
+            "items": [
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('<3')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('3')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": null,
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          3
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('>=1.0')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1.0"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('1.0')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": null,
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          1,
+                          0
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "args": [
+        {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('1.4.2')>",
+          "produced_by": 2,
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": null,
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                1,
+                4,
+                2
+              ]
+            }
+          }
+        }
+      ],
+      "kwargs": {
+        "prereleases": true
+      },
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": true
+      },
+      "warnings": [],
+      "effects": {},
+      "receiver_after": {
+        "$type": "object",
+        "class": "packaging.specifiers.SpecifierSet",
+        "repr": "<SpecifierSet('<3,>=1.0')>",
+        "produced_by": 1,
+        "state": {
+          "_canonicalized": true,
+          "_has_arbitrary": false,
+          "_is_unsatisfiable": null,
+          "_prereleases": null,
+          "_ranges": null,
+          "_specs": {
+            "$type": "tuple",
+            "items": [
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('<3')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('3')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          3
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('>=1.0')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1.0"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('1.0')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              1
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          1,
+                          0
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "duration_ms": 0.0273
+    },
+    {
+      "id": 4,
+      "parent_id": null,
+      "target": "packaging.version:parse",
+      "kind": "function",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 14,
+        "function": "<module>"
+      },
+      "receiver": null,
+      "args": [
+        "2.0.0rc1"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('2.0.0rc1')>",
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": {
+              "$type": "tuple",
+              "items": [
+                "rc",
+                1
+              ]
+            },
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                2,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.0359
+    },
+    {
+      "id": 5,
+      "parent_id": null,
+      "target": "packaging.specifiers:SpecifierSet.contains",
+      "kind": "method",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 18,
+        "function": "<module>"
+      },
+      "receiver": {
+        "$type": "object",
+        "class": "packaging.specifiers.SpecifierSet",
+        "repr": "<SpecifierSet('<3,>=1.0')>",
+        "produced_by": 1,
+        "state": {
+          "_canonicalized": true,
+          "_has_arbitrary": false,
+          "_is_unsatisfiable": null,
+          "_prereleases": null,
+          "_ranges": null,
+          "_specs": {
+            "$type": "tuple",
+            "items": [
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('<3')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('3')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          3
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('>=1.0')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1.0"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('1.0')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              1
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          1,
+                          0
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "args": [
+        {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('2.0.0rc1')>",
+          "produced_by": 4,
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": {
+              "$type": "tuple",
+              "items": [
+                "rc",
+                1
+              ]
+            },
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                2,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      ],
+      "kwargs": {
+        "prereleases": true
+      },
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": true
+      },
+      "warnings": [],
+      "effects": {},
+      "receiver_after": {
+        "$type": "object",
+        "class": "packaging.specifiers.SpecifierSet",
+        "repr": "<SpecifierSet('<3,>=1.0')>",
+        "produced_by": 1,
+        "state": {
+          "_canonicalized": true,
+          "_has_arbitrary": false,
+          "_is_unsatisfiable": null,
+          "_prereleases": null,
+          "_ranges": null,
+          "_specs": {
+            "$type": "tuple",
+            "items": [
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('<3')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('3')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          3
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('>=1.0')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1.0"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('1.0')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              1
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          1,
+                          0
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "duration_ms": 0.0218
+    },
+    {
+      "id": 6,
+      "parent_id": null,
+      "target": "packaging.version:parse",
+      "kind": "function",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 14,
+        "function": "<module>"
+      },
+      "receiver": null,
+      "args": [
+        "3.1"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('3.1')>",
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": null,
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                3,
+                1
+              ]
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.022
+    },
+    {
+      "id": 7,
+      "parent_id": null,
+      "target": "packaging.specifiers:SpecifierSet.contains",
+      "kind": "method",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 18,
+        "function": "<module>"
+      },
+      "receiver": {
+        "$type": "object",
+        "class": "packaging.specifiers.SpecifierSet",
+        "repr": "<SpecifierSet('<3,>=1.0')>",
+        "produced_by": 1,
+        "state": {
+          "_canonicalized": true,
+          "_has_arbitrary": false,
+          "_is_unsatisfiable": null,
+          "_prereleases": null,
+          "_ranges": null,
+          "_specs": {
+            "$type": "tuple",
+            "items": [
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('<3')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('3')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          3
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('>=1.0')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1.0"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('1.0')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              1
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          1,
+                          0
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "args": [
+        {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('3.1')>",
+          "produced_by": 6,
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": null,
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                3,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "kwargs": {
+        "prereleases": true
+      },
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": false
+      },
+      "warnings": [],
+      "effects": {},
+      "receiver_after": {
+        "$type": "object",
+        "class": "packaging.specifiers.SpecifierSet",
+        "repr": "<SpecifierSet('<3,>=1.0')>",
+        "produced_by": 1,
+        "state": {
+          "_canonicalized": true,
+          "_has_arbitrary": false,
+          "_is_unsatisfiable": null,
+          "_prereleases": null,
+          "_ranges": null,
+          "_specs": {
+            "$type": "tuple",
+            "items": [
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('<3')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      "<",
+                      "3"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('3')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          3
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$type": "object",
+                "class": "packaging.specifiers.Specifier",
+                "repr": "<Specifier('>=1.0')>",
+                "state": {
+                  "_canonical_spec_cache": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1"
+                    ]
+                  },
+                  "_prereleases": null,
+                  "_ranges": null,
+                  "_spec": {
+                    "$type": "tuple",
+                    "items": [
+                      ">=",
+                      "1.0"
+                    ]
+                  },
+                  "_spec_version": {
+                    "$type": "object",
+                    "class": "packaging.version.Version",
+                    "repr": "<Version('1.0')>",
+                    "state": {
+                      "_dev": null,
+                      "_epoch": 0,
+                      "_hash_cache": null,
+                      "_key_cache": {
+                        "$type": "tuple",
+                        "items": [
+                          0,
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              1
+                            ]
+                          },
+                          {
+                            "$type": "tuple",
+                            "items": [
+                              3,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "_local": null,
+                      "_post": null,
+                      "_pre": null,
+                      "_release": {
+                        "$type": "tuple",
+                        "items": [
+                          1,
+                          0
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "duration_ms": 0.0182
+    },
+    {
+      "id": 8,
+      "parent_id": null,
+      "target": "packaging.version:parse",
+      "kind": "function",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 14,
+        "function": "<module>"
+      },
+      "receiver": null,
+      "args": [
+        "not-a-version"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "raised",
+        "exception": {
+          "$type": "exception",
+          "class": "packaging.version.InvalidVersion",
+          "message": "Invalid version: 'not-a-version'",
+          "args": [
+            "Invalid version: 'not-a-version'"
+          ]
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.0259
+    },
+    {
+      "id": 9,
+      "parent_id": null,
+      "target": "packaging.utils:canonicalize_name",
+      "kind": "function",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 20,
+        "function": "<module>"
+      },
+      "receiver": null,
+      "args": [
+        "My_Cool.Package"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": "my-cool-package"
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.0165
+    },
+    {
+      "id": 10,
+      "parent_id": null,
+      "target": "packaging.version:Version.__init__",
+      "kind": "constructor",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 21,
+        "function": "<module>"
+      },
+      "receiver": {
+        "$type": "instance-under-construction",
+        "class": "packaging.version.Version"
+      },
+      "args": [
+        "1.0"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('1.0')>",
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": null,
+            "_pre": null,
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                1,
+                0
+              ]
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.016
+    },
+    {
+      "id": 11,
+      "parent_id": null,
+      "target": "packaging.version:Version.__init__",
+      "kind": "constructor",
+      "context": null,
+      "thread": "MainThread",
+      "caller": {
+        "file": "app.py",
+        "line": 21,
+        "function": "<module>"
+      },
+      "receiver": {
+        "$type": "instance-under-construction",
+        "class": "packaging.version.Version"
+      },
+      "args": [
+        "1.0.post1"
+      ],
+      "kwargs": {},
+      "replay": {
+        "replayable": true,
+        "reason": null
+      },
+      "outcome": {
+        "status": "returned",
+        "value": {
+          "$type": "object",
+          "class": "packaging.version.Version",
+          "repr": "<Version('1.0.post1')>",
+          "state": {
+            "_dev": null,
+            "_epoch": 0,
+            "_hash_cache": null,
+            "_key_cache": null,
+            "_local": null,
+            "_post": {
+              "$type": "tuple",
+              "items": [
+                "post",
+                1
+              ]
+            },
+            "_pre": null,
+            "_release": {
+              "$type": "tuple",
+              "items": [
+                1,
+                0
+              ]
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "effects": {},
+      "duration_ms": 0.0264
+    }
+  ]
+}

@@ -15,8 +15,9 @@ samanta.analyze_floor                   # FLOOR
 samanta.__version__
 ```
 
-Anything not listed here is internal and may change without notice before
-1.0. Every report object has `to_dict()`, which returns the same JSON
+Everything listed here is the stable public API of 1.x and follows semantic
+versioning (see "Stability" in the README). Anything not listed here is
+internal and may change in any release. Every report object has `to_dict()`, which returns the same JSON
 structure the CLI prints with `--format json`. Each has a `"kind"` field
 (`recording`, `replay`, `comparison`, `surface` or `floor`) and
 `samanta_version`.
@@ -89,9 +90,14 @@ samanta.replay(
 * `context`, the pytest node id;
 * `notes`.
 
-The possible statuses are `MATCH`, `CHANGED`, `NONDETERMINISTIC`, `BLOCKED`,
-`ERROR`, `TIMEOUT`, `CRASHED` and `SKIPPED`. The report also has
-`has_differences`, `summary` and `notes`.
+`status` is one of the lowercase strings `"match"`, `"changed"`,
+`"nondeterministic"`, `"blocked"`, `"error"`, `"timeout"`, `"crashed"` and
+`"skipped"`. They are also available as constants in `samanta.core.replay`
+(`MATCH`, `CHANGED`, ...). The text report prints them in uppercase.
+
+`ReplayReport` also has `has_differences`, `count(status)`,
+`package_changes`, `allowed_effects`, `isolated` and `notes`. In
+`to_dict()`, `summary` holds the count of each status.
 
 `contexts` selects calls recorded in matching tests. Calls that *produced*
 the objects those calls use are replayed too, transitively. When nothing
