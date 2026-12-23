@@ -4,11 +4,29 @@ All notable changes to SAMANTA are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow PEP 440 and, from 1.0.0, semantic versioning
 (see "Stability" in the README).
 
-## 2.0.0rc1 (release candidate, not released)
+## 2.0.0
 
-The `samanta-2.0` branch: M1 to M8 of the 2.0 blueprint. Nothing from 1.x is removed;
-see [docs/migration-1-to-2.md](docs/migration-1-to-2.md). Tape format stays at
-version 1.
+The final 2.0 release: M1 to M8 of the 2.0 blueprint, from the `samanta-2.0`
+branch. Nothing from 1.x is removed; see
+[docs/migration-1-to-2.md](docs/migration-1-to-2.md). Tape format stays at
+version 1. Release notes: [docs/releases/2.0.0.md](docs/releases/2.0.0.md).
+
+The release candidate 2.0.0rc1 (published to TestPyPI only) contained
+everything below except the entries under "Changes since 2.0.0rc1".
+
+### Changes since 2.0.0rc1
+- Version `2.0.0` and classifier "Development Status :: 5 - Production/Stable"
+  (2.0.0rc1 declared "4 - Beta").
+- The commands, Python names and JSON added in 2.0 are now covered by the
+  stability contract (semantic versioning; see "Stability" in the README).
+- `samanta --help` describes SAMANTA 2.0 (behavioural compatibility, the
+  dependency graph, vulnerabilities, upgrade risk, recommendations, fixes and
+  the agent interface) instead of only the 1.x engines.
+- The sdist `include` patterns are anchored to the project root. Unanchored,
+  `samanta` and `LICENSE` also matched inside a virtual environment created
+  in the checkout, so a local `uv build` could put that environment's files
+  in the sdist. Builds from a clean checkout, as in the release workflow,
+  were not affected.
 
 ### Added (M1)
 - **BREAK** (`samanta break`, `samanta.analyze_break`): the changes between
@@ -225,10 +243,8 @@ version 1.
   replay. They match: the receiver is rebuilt.
 
 ### Changed
-- Version `2.0.0rc1`, so a build from this branch cannot be mistaken for
-  1.0.0.
-- Classifier "Development Status :: 4 - Beta" while 2.0 is a release
-  candidate (1.0.0 declares "5 - Production/Stable").
+- Version `2.0.0`. During the release candidate it was `2.0.0rc1`, with the
+  classifier "4 - Beta"; 2.0.0 declares "5 - Production/Stable", as 1.0.0 did.
 - `samanta.evidence.Finding` has a `data` field (engine-specific details,
   not part of the id).
 - `samanta.storage.metadata.import_name_index` is no longer an

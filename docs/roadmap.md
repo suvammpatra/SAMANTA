@@ -51,10 +51,10 @@ priority for the following sprint; **planned** = in scope, not started.
 * planned: richer static typing in SURFACE (typeshed stubs for return types,
   simple flow analysis through containers).
 
-## Phase 4: Upgrade intelligence (2.0, release candidate 2.0.0rc1)
+## Phase 4: Upgrade intelligence (2.0.0)
 
-Implemented on the `samanta-2.0` branch, tested and documented; not yet
-released. Design: [design/samanta-2.0-blueprint.md](design/samanta-2.0-blueprint.md).
+Implemented, tested and documented for 2.0.0 (prepared on the `samanta-2.0`
+branch). Design: [design/samanta-2.0-blueprint.md](design/samanta-2.0-blueprint.md).
 
 * BREAK, DEPENDENCY GRAPH, COVERAGE (M1, M2) ([break.md](break.md),
   [graph.md](graph.md), [coverage.md](coverage.md))

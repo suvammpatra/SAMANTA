@@ -4,11 +4,12 @@
 
 | Version | Supported |
 | --- | --- |
+| 2.x (latest minor release) | yes |
 | 1.x (latest minor release) | yes |
-| 2.0 release candidates (`2.0.0rcN`) | until 2.0.0, by a new candidate |
+| 2.0 release candidates (`2.0.0rcN`) | no: upgrade to 2.0.0 |
 | 0.x development versions | no |
 
-Security fixes are released as 1.x patch releases.
+Security fixes are released as patch releases of the supported lines.
 
 ## Reporting a vulnerability
 

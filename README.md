@@ -24,11 +24,11 @@ locations and the evidence behind it. A coding agent can query the same
 results as small JSON answers instead of re-investigating the dependency
 on every task.
 
-> **Release status.** The stable release is **1.0.0** on PyPI. It provides
-> RECORD, REPLAY, COMPARE, SURFACE and FLOOR. Everything else on this page
-> is in the **2.0.0rc1 release candidate** on the
+> **Release status.** This page describes **SAMANTA 2.0.0**, prepared on the
 > [`samanta-2.0`](https://github.com/suvammpatra/SAMANTA/tree/samanta-2.0)
-> branch, which is **not published on PyPI**. See [Installation](#installation).
+> branch. Until 2.0.0 is listed on [PyPI](https://pypi.org/project/samanta/),
+> `pip install samanta` installs **1.0.0**, which provides RECORD, REPLAY,
+> COMPARE, SURFACE and FLOOR only. See [Installation](#installation).
 
 ## Contents
 
@@ -130,7 +130,15 @@ project you analyse**: RECORD runs your code inside SAMANTA's interpreter,
 and the graph, SURFACE and SECURITY read that environment's installed
 packages.
 
-**2.0.0rc1 (prerelease, not on PyPI).** Install from the `samanta-2.0`
+**2.0.0 from PyPI.** Once 2.0.0 is listed on
+[PyPI](https://pypi.org/project/samanta/#history):
+
+```console
+pip install --upgrade samanta
+samanta --version        # samanta 2.0.0
+```
+
+**2.0.0 from GitHub**, before it is on PyPI. Install from the `samanta-2.0`
 branch:
 
 ```console
@@ -138,16 +146,11 @@ pip install "samanta @ git+https://github.com/suvammpatra/SAMANTA@samanta-2.0"
 ```
 
 Or from a checkout: `git clone https://github.com/suvammpatra/SAMANTA`,
-`git checkout samanta-2.0`, then `pip install .`. `pip install --pre samanta`
-does **not** install the release candidate, because it is not on PyPI.
+`git checkout samanta-2.0`, then `pip install .`.
 
-**Stable (1.0.0, PyPI).** `pip install samanta` installs 1.0.0. It provides
-the first five engines (`init`, `deps`, `record`, `report`, `tapes`,
-`replay`, `compare`, `surface`, `floor`) but none of the 2.0 commands.
-
-**2.0.0 (when published).** The intended command is `pip install samanta`.
-It will install 2.0 only after 2.0.0 is released on PyPI, which has not
-happened yet.
+**1.0.0.** `pip install "samanta<2"` keeps the 1.x line. It provides the
+first five engines (`init`, `deps`, `record`, `report`, `tapes`, `replay`,
+`compare`, `surface`, `floor`) but none of the 2.0 commands.
 
 The only runtime dependency is `packaging>=23.0`. The pytest plugin works
 with pytest 7.0 or newer; SAMANTA does not install pytest.
@@ -650,8 +653,8 @@ Some 1.x analyses report more after upgrading, because the analysis is
 more accurate. For example, SURFACE names APIs used through decorators.
 These changes are listed in the
 [migration guide](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/migration-1-to-2.md).
-The commands and JSON added in 2.0 become covered by this contract when
-2.0.0 is released; until then they may still change.
+From 2.0.0, the commands, Python names and JSON added in 2.0 are covered by
+this contract too.
 
 Not covered: the wording and layout of text output.
 
@@ -662,9 +665,12 @@ CPython 3.11, 3.12, 3.13 and 3.14** (12 jobs), plus lint and a job that
 builds the wheel, installs it into a clean environment and smoke-tests the
 CLI and the pytest plugin.
 
-For 2.0.0rc1, the suite has passed locally:
-- Windows 11: 684 passed, 5 skipped, on each of 3.11–3.14;
-- Linux (Ubuntu under WSL): 686 passed, 3 skipped, on each of 3.11–3.14.
+For 2.0.0, the suite has passed locally:
+- Windows 11: 688 passed, 5 skipped, on each of 3.11–3.14;
+- Linux (Ubuntu under WSL): 690 passed, 3 skipped, on each of 3.11–3.14.
+
+On GitHub Actions, the last run before the version was set to 2.0.0 passed
+all 12 test jobs (macOS included), lint and the wheel job.
 
 The skipped tests are network tests and, on Windows, tests that need
 symbolic links. macOS is covered by CI only. The CI badge above shows the
@@ -674,11 +680,11 @@ latest run for the `samanta-2.0` branch.
 
 | | |
 | --- | --- |
-| Version | 2.0.0rc1 (release candidate, branch `samanta-2.0`); stable 1.0.0 on [PyPI](https://pypi.org/project/samanta/) |
+| Version | 2.0.0 (previous release: 1.0.0); [PyPI release history](https://pypi.org/project/samanta/#history) |
 | Python | 3.11, 3.12, 3.13, 3.14 (CPython) |
 | Runtime dependencies | `packaging>=23.0` |
 | License | [MIT](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/LICENSE) |
-| Changes | [CHANGELOG.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/CHANGELOG.md), [2.0.0rc1 release notes](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/releases/2.0.0rc1.md) |
+| Changes | [CHANGELOG.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/CHANGELOG.md), [2.0.0 release notes](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/releases/2.0.0.md) |
 | Roadmap | [docs/roadmap.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/docs/roadmap.md) |
 | Issues | [github.com/suvammpatra/SAMANTA/issues](https://github.com/suvammpatra/SAMANTA/issues) |
 | Security reports | [SECURITY.md](https://github.com/suvammpatra/SAMANTA/blob/samanta-2.0/SECURITY.md) |

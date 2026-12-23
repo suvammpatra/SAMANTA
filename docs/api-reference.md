@@ -28,9 +28,9 @@ samanta.plan_upgrade                    # upgrade pipeline   (2.0 development li
 samanta.__version__
 ```
 
-The 2.0 names are new on the `samanta-2.0` branch (release candidate
-`2.0.0rc1`) and are not in 1.0.0. Until 2.0.0 is released they may still
-change. They are documented in the 2.0 section at the end of this page.
+The 2.0 names are new in 2.0.0 and are not in 1.0.0. From 2.0.0 they are
+part of the stable public API and follow semantic versioning. They are
+documented in the 2.0 section at the end of this page.
 Every 1.0 name keeps its signature and behaviour.
 
 Everything listed here is the stable public API of 1.x and follows semantic

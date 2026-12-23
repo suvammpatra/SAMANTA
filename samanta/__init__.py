@@ -37,7 +37,7 @@ PYTEST_DONT_REWRITE: SAMANTA's pytest plugin needs no assertion rewriting, and
 under ``samanta record -- pytest`` this package is imported before pytest starts.
 """
 
-__version__ = "2.0.0rc1"
+__version__ = "2.0.0"
 
 from typing import Any
 

@@ -1,8 +1,7 @@
 # Migrating from 1.x to 2.0
 
-> This describes the 2.0 release candidate (`2.0.0rc1`, branch
-> `samanta-2.0`). 2.0.0 is not released, and this page will be finalised
-> with it.
+> This describes SAMANTA 2.0.0. The release candidate `2.0.0rc1` had the
+> same behaviour.
 
 **Nothing has been removed.** Every 1.x command, option, exit code,
 configuration key and Python API name works as before. Tape format version 1
