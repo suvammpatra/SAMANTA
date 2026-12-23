@@ -179,6 +179,21 @@ def test_version_and_help(project):
     assert result.returncode == 2 and "record" in result.stdout
 
 
+def test_help_description_matches_the_commands():
+    """The top-level description names the 2.0 capabilities, and each one is a real command."""
+    from samanta.cli import build_parser
+
+    parser = build_parser()
+    text = " ".join(parser.description.split())
+    assert text.startswith("SAMANTA - dependency intelligence for Python projects and AI coding agents.")
+    for phrase in ("behavioural compatibility", "dependency graph", "vulnerabilities", "upgrade risk",
+                   "recommend versions", "reviewable fixes", "(agent, mcp)"):
+        assert phrase in text
+    commands = set(parser._subparsers._group_actions[0].choices)
+    assert {"record", "replay", "compare", "surface", "floor", "break", "graph", "coverage", "security",
+            "risk", "advise", "fix", "agent", "mcp"} <= commands
+
+
 def test_rewriting_fakelib_never_serves_stale_bytecode(tmp_path):
     """Regression: CI flake on Linux (test_full_workflow exited 0 instead of 1).
 

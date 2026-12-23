@@ -28,6 +28,9 @@ analysis_exclude = ["tests/*"]    # relative-path globs never analysed (added to
 index_url = "https://pypi.org"    # FLOOR: PyPI-compatible index (HTTPS only)
 find_links = "wheels"             # FLOOR: read releases from this directory instead of an index
 cache_dir = ".samanta/cache"      # FLOOR: API snapshot cache (default: the user cache directory)
+
+# 2.0 development line
+risk_policy = "strict"            # RISK: default, strict, security-first, or a JSON policy file
 ```
 
 | key | default | notes |
@@ -46,4 +49,5 @@ cache_dir = ".samanta/cache"      # FLOOR: API snapshot cache (default: the user
 | `analysis_exclude` | `[]` | `fnmatch` patterns on paths relative to the project, skipped by `surface` and `floor` in addition to `--exclude`. Virtual environments, build output and caches are always skipped. |
 | `index_url` | `https://pypi.org` | Index for `floor`, using its JSON API (`{index_url}/pypi/{name}/json`). Must be `https://`. `--index-url` overrides it. |
 | `find_links` | none | Directory of wheels/sdists for `floor`, used instead of an index (offline, deterministic). `--find-links` overrides it. |
-| `cache_dir` | user cache dir | Where `floor` keeps `api-cache.sqlite3` (release lists and parsed API snapshots). `SAMANTA_CACHE_DIR` and `--cache-dir` override it. Defaults: `%LOCALAPPDATA%\samanta\Cache` on Windows, `~/Library/Caches/samanta` on macOS, `$XDG_CACHE_HOME/samanta` or `~/.cache/samanta` elsewhere. |
+| `risk_policy` | `default` | (2.0) The RISK policy for `risk`, `advise`, `upgrade` and `agent inspect`: a built-in name or a JSON policy file, relative to the project ([risk.md](risk.md)). `--policy` / `--risk-policy` override it. |
+| `cache_dir` | user cache dir | Where `floor` keeps `api-cache.sqlite3` (release lists and parsed API snapshots). `SAMANTA_CACHE_DIR` and `--cache-dir` override it. The 2.0 engines use the same directory for BREAK's snapshots and for the advisory store (`advisories.sqlite3`). Defaults: `%LOCALAPPDATA%\samanta\Cache` on Windows, `~/Library/Caches/samanta` on macOS, `$XDG_CACHE_HOME/samanta` or `~/.cache/samanta` elsewhere. |

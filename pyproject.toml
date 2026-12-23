@@ -5,14 +5,15 @@ build-backend = "hatchling.build"
 [project]
 name = "samanta"
 dynamic = ["version"]
-description = "SAMANTA: Python dependency intelligence toolkit. Record, replay and compare how your code calls third-party libraries; map the APIs it uses and check its minimum versions."
+description = "SAMANTA: Python dependency intelligence. Record, replay and compare how your code calls third-party libraries; map the APIs it uses; check minimum versions, breaking changes, vulnerabilities and upgrade risk, with evidence."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "SAMANTA contributors" }]
 maintainers = [{ name = "Suvam Patra" }]
-keywords = ["dependencies", "recording", "replay", "testing", "compatibility", "upgrades", "static-analysis", "minimum-versions"]
+keywords = ["dependencies", "recording", "replay", "testing", "compatibility", "upgrades", "static-analysis", "minimum-versions",
+            "breaking-changes", "vulnerabilities", "dependency-graph", "mcp"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
@@ -25,6 +26,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Topic :: Security",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Testing",
 ]
@@ -50,10 +52,15 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 path = "samanta/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["samanta", "tests", "docs", "examples", "scripts", "README.md", "LICENSE", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
+# Anchored with "/": an unanchored "samanta" or "LICENSE" also matches inside any local virtual environment in the checkout.
+include = ["/samanta", "/tests", "/docs", "/examples", "/scripts", "/benchmarks", "/README.md", "/LICENSE", "/CHANGELOG.md", "/CONTRIBUTING.md", "/SECURITY.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["samanta"]
+
+[tool.samanta]
+# The accuracy benchmark's projects are fixtures for other code (Flask, click, ...), not SAMANTA's own usage.
+analysis_exclude = ["benchmarks/accuracy/cases/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

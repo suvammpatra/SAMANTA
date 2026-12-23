@@ -52,7 +52,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from samanta.analyzers.api_index import FOUND, MISSING, ApiIndex, call_compatibility
-from samanta.analyzers.api_surface import ApiUsage, DependencySurface, SurfaceReport, analyze_surface
+from samanta.analyzers.api_surface import DEPENDENCY_FILE_NOTE, ApiUsage, DependencySurface, SurfaceReport, analyze_surface
 from samanta.analyzers.dependency import RUNTIME
 from samanta.analyzers.releases import (
     DEFAULT_INDEX_URL,
@@ -333,6 +333,7 @@ def analyze_floor(
         cache=str(cache.path) if cache is not None else None,
         surface=surface,
     )
+    report.notes.extend(n for n in surface.notes if n.startswith(DEPENDENCY_FILE_NOTE))
     wanted = {canonicalize_name(name) for name in dependencies}
     explained = {canonicalize_name(name) for name in explain}
     try:

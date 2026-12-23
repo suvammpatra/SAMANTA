@@ -1,0 +1,99 @@
+{
+  "case": "packaging_click",
+  "description": "packaging 21.3 -> 22.0 and click 8.0.0 -> 8.1.0: removals documented in both changelogs, used the way real projects used them.",
+  "targets": [
+    {"distribution": "packaging", "from": "21.3", "to": "22.0"},
+    {"distribution": "click", "from": "8.0.0", "to": "8.1.0"}
+  ],
+  "items": [
+    {
+      "id": "packaging-legacyversion", "distribution": "packaging", "at": "legacy = LegacyVersion(", "name": "LegacyVersion",
+      "label": "breaking", "change": "LegacyVersion was removed in 22.0",
+      "evidence": [
+        {"version": "21.3", "file": "packaging/version.py", "pattern": "^class LegacyVersion\\(", "present": true},
+        {"version": "22.0", "file": "packaging/version.py", "pattern": "LegacyVersion", "present": false}
+      ]
+    },
+    {
+      "id": "packaging-legacyspecifier", "distribution": "packaging", "at": "spec = LegacySpecifier(", "name": "LegacySpecifier",
+      "label": "breaking", "change": "LegacySpecifier was removed in 22.0",
+      "evidence": [
+        {"version": "21.3", "file": "packaging/specifiers.py", "pattern": "^class LegacySpecifier\\(", "present": true},
+        {"version": "22.0", "file": "packaging/specifiers.py", "pattern": "^class LegacySpecifier\\(", "present": false}
+      ]
+    },
+    {
+      "id": "packaging-parse", "distribution": "packaging", "at": "v = parse(", "name": "parse",
+      "label": "unchanged", "change": "parse() exists in both; for invalid input 22.0 raises InvalidVersion instead of returning LegacyVersion, but the call here passes the valid literal \"1.0\"",
+      "evidence": [
+        {"version": "21.3", "file": "packaging/version.py", "pattern": "^def parse\\(version: str\\)", "present": true},
+        {"version": "22.0", "file": "packaging/version.py", "pattern": "^def parse\\(version: str\\)", "present": true}
+      ]
+    },
+    {
+      "id": "packaging-version", "distribution": "packaging", "at": "ok = SpecifierSet(", "name": "Version",
+      "label": "unchanged", "change": "Version exists in both",
+      "evidence": [
+        {"version": "21.3", "file": "packaging/version.py", "pattern": "^class Version\\(", "present": true},
+        {"version": "22.0", "file": "packaging/version.py", "pattern": "^class Version\\(", "present": true}
+      ]
+    },
+    {
+      "id": "packaging-specifierset-contains", "distribution": "packaging", "at": "ok = SpecifierSet(", "name": "contains",
+      "label": "unchanged", "change": "SpecifierSet.contains(item, prereleases=None, ...) accepts one positional argument in both",
+      "evidence": [
+        {"version": "21.3", "file": "packaging/specifiers.py", "pattern": "^class SpecifierSet\\(", "present": true},
+        {"version": "22.0", "file": "packaging/specifiers.py", "pattern": "^class SpecifierSet\\(", "present": true}
+      ]
+    },
+    {
+      "id": "click-get-terminal-size", "distribution": "click", "at": "width, _ = click.get_terminal_size()", "name": "get_terminal_size",
+      "label": "breaking", "change": "click.get_terminal_size was removed in 8.1.0 (use shutil.get_terminal_size)",
+      "evidence": [
+        {"version": "8.0.0", "file": "click/__init__.py", "pattern": "get_terminal_size", "present": true},
+        {"version": "8.1.0", "file": "click/__init__.py", "pattern": "get_terminal_size", "present": false}
+      ]
+    },
+    {
+      "id": "click-resultcallback", "distribution": "click", "at": "@cli.resultcallback()", "name": "resultcallback",
+      "label": "breaking", "change": "MultiCommand.resultcallback was removed in 8.1.0 (renamed result_callback); cli is created by the @click.group() decorator",
+      "evidence": [
+        {"version": "8.0.0", "file": "click/core.py", "pattern": "def resultcallback\\(", "present": true},
+        {"version": "8.1.0", "file": "click/core.py", "pattern": "def resultcallback\\(", "present": false}
+      ]
+    },
+    {
+      "id": "click-option-autocompletion", "distribution": "click", "at": "@click.option(\"--n\", autocompletion=None)", "name": "option",
+      "label": "breaking", "change": "Parameter(autocompletion=) was removed in 8.1.0; option() forwards **attrs to the option class, so the call fails when the decorator runs",
+      "evidence": [
+        {"version": "8.0.0", "file": "click/core.py", "pattern": "^\\s+autocompletion: t\\.Optional\\[", "present": true},
+        {"version": "8.1.0", "file": "click/core.py", "pattern": "^\\s+autocompletion: t\\.Optional\\[", "present": false},
+        {"version": "8.1.0", "file": "click/decorators.py", "pattern": "^def option\\(\\*param_decls: str, \\*\\*attrs: t\\.Any\\)", "present": true}
+      ]
+    },
+    {
+      "id": "click-echo", "distribution": "click", "at": "click.echo(width)", "name": "echo",
+      "label": "unchanged", "change": "echo(message=None, ...) exists in both",
+      "evidence": [
+        {"version": "8.0.0", "file": "click/utils.py", "pattern": "^def echo\\(", "present": true},
+        {"version": "8.1.0", "file": "click/utils.py", "pattern": "^def echo\\(", "present": true}
+      ]
+    },
+    {
+      "id": "click-command", "distribution": "click", "at": "@click.command()", "name": "command",
+      "label": "unchanged", "change": "command() with no arguments works in both",
+      "evidence": [
+        {"version": "8.0.0", "file": "click/decorators.py", "pattern": "^def command\\(", "present": true},
+        {"version": "8.1.0", "file": "click/decorators.py", "pattern": "^def command\\(", "present": true}
+      ]
+    },
+    {
+      "id": "click-group", "distribution": "click", "at": "@click.group()", "name": "group",
+      "label": "unchanged", "change": "group() with no arguments works in both",
+      "evidence": [
+        {"version": "8.0.0", "file": "click/decorators.py", "pattern": "^def group\\(", "present": true},
+        {"version": "8.1.0", "file": "click/decorators.py", "pattern": "^def group\\(", "present": true}
+      ]
+    }
+  ]
+}

@@ -531,3 +531,19 @@ def test_cli_surface_on_empty_project(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Files analysed: 1" in out
     assert "Coverage: n/a" in out
+
+
+def test_invalid_pyproject_is_reported_in_notes(tmp_path):
+    """Regression (1.0.0 TestPyPI validation): a pyproject.toml with a UTF-8 BOM gave empty notes in surface and floor."""
+    from samanta.analyzers.dependency_floor import analyze_floor
+
+    root = tmp_path / "bom"
+    root.mkdir()
+    (root / "pyproject.toml").write_bytes(b"\xef\xbb\xbf" + b'[project]\nname = "x"\nversion = "0"\ndependencies = ["packaging"]\n')
+    (root / "app.py").write_text("import packaging\n", encoding="utf-8")
+    report = analyze_surface(root, check_installed=False)
+    assert any(n.startswith("dependency file pyproject.toml: invalid TOML") for n in report.notes)
+    empty = tmp_path / "wheels"
+    empty.mkdir()
+    floor = analyze_floor(root, find_links=empty, use_cache=False)
+    assert any(n.startswith("dependency file pyproject.toml: invalid TOML") for n in floor.notes)

@@ -44,6 +44,7 @@ _KNOWN_KEYS = {
     "index_url": str,
     "find_links": str,
     "cache_dir": str,
+    "risk_policy": str,
 }
 
 
@@ -66,6 +67,7 @@ class SamantaConfig:
     index_url: str | None = None  # floor: PyPI-compatible index (HTTPS)
     find_links: Path | None = None  # floor: local directory of wheels/sdists instead of an index
     cache_dir: Path | None = None  # floor: API snapshot cache (default: the user cache directory)
+    risk_policy: str | None = None  # risk: a policy name (default, strict, security-first) or a JSON file relative to the project
 
 
 def find_project_dir(start: str | os.PathLike[str] | None = None) -> Path:
@@ -155,6 +157,7 @@ def _build(root: Path, table: dict[str, Any], source: Path | None) -> SamantaCon
         index_url=table.get("index_url"),
         find_links=_resolve(root, table["find_links"]) if "find_links" in table else None,
         cache_dir=_resolve(root, table["cache_dir"]) if "cache_dir" in table else None,
+        risk_policy=table.get("risk_policy"),
     )
 
 

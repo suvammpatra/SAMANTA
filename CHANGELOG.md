@@ -4,6 +4,258 @@ All notable changes to SAMANTA are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow PEP 440 and, from 1.0.0, semantic versioning
 (see "Stability" in the README).
 
+## 2.0.0
+
+The final 2.0 release: M1 to M8 of the 2.0 blueprint, from the `samanta-2.0`
+branch. Nothing from 1.x is removed; see
+[docs/migration-1-to-2.md](docs/migration-1-to-2.md). Tape format stays at
+version 1. Release notes: [docs/releases/2.0.0.md](docs/releases/2.0.0.md).
+
+The release candidate 2.0.0rc1 (published to TestPyPI only) contained
+everything below except the entries under "Changes since 2.0.0rc1".
+
+### Changes since 2.0.0rc1
+- Version `2.0.0` and classifier "Development Status :: 5 - Production/Stable"
+  (2.0.0rc1 declared "4 - Beta").
+- The commands, Python names and JSON added in 2.0 are now covered by the
+  stability contract (semantic versioning; see "Stability" in the README).
+- `samanta --help` describes SAMANTA 2.0 (behavioural compatibility, the
+  dependency graph, vulnerabilities, upgrade risk, recommendations, fixes and
+  the agent interface) instead of only the 1.x engines.
+- The sdist `include` patterns are anchored to the project root. Unanchored,
+  `samanta` and `LICENSE` also matched inside a virtual environment created
+  in the checkout, so a local `uv build` could put that environment's files
+  in the sdist. Builds from a clean checkout, as in the release workflow,
+  were not affected.
+
+### Added (M1)
+- **BREAK** (`samanta break`, `samanta.analyze_break`): the changes between
+  two releases of a dependency that affect the project, with file:line
+  locations. Codes: `api-removed`, `call-incompatible`, `kind-changed`,
+  `signature-changed`, `default-changed`, `api-deprecated`,
+  `api-unverifiable`, `call-unverifiable`, `api-added`. `--all-changes`
+  lists the whole public API diff. Releases are parsed, never executed.
+  See [docs/break.md](docs/break.md).
+- The shared evidence model `samanta.evidence` (`Finding`, `Evidence`,
+  `Location`; certainty and severity; stable content-hash ids). See
+  [docs/evidence-model.md](docs/evidence-model.md).
+- Release snapshots record parameter defaults and static deprecations
+  (snapshot format 2).
+
+### Added (M2)
+- **DEPENDENCY GRAPH** (`samanta graph`, `samanta.build_graph`):
+  - direct and transitive dependencies; every edge is `declared`,
+    `installed`, `resolved` (from `uv.lock` / `pylock.toml`) or `inferred`
+    (imported, not declared);
+  - extras and markers;
+  - problems: missing, constraint violated, undeclared, lock drift,
+    duplicate installation, cycle, invalid metadata;
+  - queries: `--why`, `--dependency`, `allowed()` and `dependents()` for
+    upgrade impact.
+
+  See [docs/graph.md](docs/graph.md).
+- **COVERAGE** (`samanta coverage`, `samanta.analyze_coverage`):
+  - dependency API coverage, not test coverage;
+  - APIs classified as `STATIC_AND_DYNAMIC`, `STATIC_ONLY` or
+    `DYNAMIC_ONLY`, with `UNRESOLVED` reference sites counted separately;
+  - defined metrics;
+  - BREAK integration: `affected-api-unobserved`, raised only when tapes
+    exist.
+
+  See [docs/coverage.md](docs/coverage.md).
+- **Agent interface** (`samanta agent`, `samanta.inspect_project`,
+  `samanta.agent`):
+  - one saved state, then compact JSON answers: summary, paginated
+    findings, one finding with its evidence, one dependency, graph
+    neighbourhood, coverage, export;
+  - stable finding ids, deduplicated evidence, `--changed-since`;
+  - a staleness flag on every answer;
+  - cursors bound to the state and the filters (`stale-cursor`);
+  - reuse of unchanged BREAK runs;
+  - structured errors with exit code 2; read-only.
+
+  See [docs/agent.md](docs/agent.md).
+- **JSON Schemas** for the agent, graph, coverage and error documents
+  (`samanta agent schema`, `samanta.schemas`, a standard-library validator).
+  See [docs/schemas.md](docs/schemas.md).
+- **BREAK `keyword-absorbed`** (possible, medium): a call passes a keyword
+  the baseline declared and the target accepts only through `**kwargs`.
+- `analyze_break(..., remap=)`: map usage against the baseline release even
+  when a SURFACE report is passed in. The agent uses it, so agent and CLI
+  BREAK results agree.
+- **Benchmarks** (`benchmarks/`):
+  - BREAK accuracy against hand-verified real releases, with an
+    independent checker for the ground truth;
+  - token efficiency of the agent outputs (tiktoken `cl100k_base`);
+  - performance, including a large environment.
+
+  Results and methodology are in [docs/benchmarks.md](docs/benchmarks.md).
+- `[tool.samanta] analysis_exclude` in this repository's own `pyproject.toml`
+  for the benchmark projects.
+
+### Added (M3–M8)
+- **SECURITY** (`samanta security`, `samanta.analyze_security`):
+  - known vulnerabilities of the installed (or given) versions, from OSV
+    (`api.osv.dev`, HTTPS) or an imported OSV export (`--import-advisories`,
+    with `--advisories-sha256`), kept in a local SQLite store for offline
+    use;
+  - exposure per vulnerability: `version-affected`, `imported`,
+    `api-referenced` (SURFACE), `runtime-observed` (tapes);
+  - remediation: the lowest fixed release above the installed one, or the
+    reason there is none.
+
+  See [docs/security-intelligence.md](docs/security-intelligence.md).
+- **RISK** (`samanta risk`, `samanta.assess_risk`): a deterministic band per
+  dependency and for the project (LOW, MEDIUM, HIGH, or UNASSESSED without
+  evidence).
+  - Every point cites its findings. Unknowns and estimates are listed and
+    never scored.
+  - Policies `default`, `strict`, `security-first` or a JSON file
+    (`risk_policy` in configuration).
+  - `--compare` against a saved report.
+
+  See [docs/risk.md](docs/risk.md).
+- **ADVISOR** (`samanta advise`, `samanta.advise`):
+  - candidate versions (not yanked) filtered by `Requires-Python`, by
+    other packages' requirements on the dependency, and by advisories. The
+    project's own constraint becomes a migration action, not a rejection;
+  - the best candidates evaluated with BREAK, ECOSYSTEM and RISK;
+  - a verification level per candidate (`tested` is never claimed) and a
+    reason for every rejection.
+
+  See [docs/advisor.md](docs/advisor.md).
+- **AUTO-FIX** (`samanta fix`, `samanta.plan_fixes`, `apply_plan`):
+  - reviewable plans with unified diffs: constraint edits for an upgrade or
+    a security floor, and renames only where a release documents the
+    replacement;
+  - everything else listed as manual with a reason;
+  - `--validate` re-analyses a patched copy;
+  - `--apply` needs confirmation (or `--yes`), checks hashes and paths,
+    writes atomically and keeps a backup for `--restore`.
+
+  See [docs/auto-fix.md](docs/auto-fix.md).
+- **REGRESSION** (`samanta regression`): behaviour changes between two
+  tapes, or a tape and its replay, grouped by dependency. Changes a BREAK
+  finding names are marked as explained. [docs/regression.md](docs/regression.md)
+- **CHANGE-MAP** (`samanta changes`): an upgrade's changes per file and
+  per API, with the release that introduced each.
+  [docs/change-map.md](docs/change-map.md)
+- **ECOSYSTEM** (`samanta ecosystem`): dependency concentration, release
+  activity and the target's own requirements. No health score.
+  **PREDICT** (`samanta predict`): labelled estimates (certainty
+  `estimate`) from stated rules, never scored.
+  [docs/ecosystem-and-predict.md](docs/ecosystem-and-predict.md)
+- **UPGRADE** (`samanta upgrade DIST --to V`, `samanta.plan_upgrade`): every
+  engine for one upgrade, one report. It keeps the current state
+  (`current_vulnerabilities`, `current_state`) apart from the upgrade's
+  risk. [docs/upgrade.md](docs/upgrade.md)
+- **Agent interface:**
+  - `agent inspect --security --advise --changes --regression ...` runs
+    the upgrade engines once;
+  - new queries `risk`, `advice`, `security`, `fixes`, `changes`,
+    `regression`, `ecosystem`, `predict`, and `file PATH` (everything
+    known about one source file);
+  - `not-run` errors for engines that were not run.
+- **MCP server** (`samanta mcp`): the agent queries as MCP tools over stdio
+  (JSON-RPC 2.0, standard library only). It is read-only (`samanta_inspect`
+  only with `--allow-inspect`) and caps response size. Request lines are
+  limited to 1 MiB and to 64 levels of nesting. [docs/mcp.md](docs/mcp.md)
+- JSON Schemas for every new document kind; every 2.0 document is
+  validated in the tests.
+- Release listings record upload times. Release snapshots record
+  `Requires-Dist` / `Requires-Python` from the archive's metadata
+  (snapshot format 4).
+- Benchmarks:
+  - SECURITY accuracy against the projects' own changelogs;
+  - the token benchmark's baseline now covers every engine report, with
+    `--upgrade-engines`;
+  - performance adds SECURITY, RISK, ECOSYSTEM, MCP and agent queries.
+- `wheel_smoke.py` exercises SECURITY, UPGRADE, RISK, AUTO-FIX, the
+  agent queries and MCP from the installed wheel.
+
+### Fixed
+- MCP: a message nested deeper than the JSON decoder could handle was a
+  parse error (`-32700`) only because the decoder failed. From Python 3.14
+  the decoder is limited by the C stack instead of the recursion limit, so
+  on Linux and macOS a 100,000-level array decoded and was answered as an
+  unsupported batch (`-32600`): the CI failure on Ubuntu and macOS with
+  Python 3.14. Nesting deeper than 64 levels is now a parse error on every
+  Python version and platform, checked without recursion.
+- Bounded reads (`read(limit + 1)`) allocated their whole limit up front:
+  200 MB for every release download (FLOOR, BREAK), 50 MB per release
+  listing and 5 MB per source file in an sdist, whatever the real size.
+  They now read in 1 MiB chunks (`releases.read_limited`). This predates
+  2.0; it was found by the 2.0 performance benchmark.
+- SURFACE never bound the names of decorated functions:
+  - `@click.group() def cli` followed by `cli.resultcallback()` was
+    silently dropped, neither named nor reported as unresolved;
+  - decorated names now take the type from the decorator's annotations
+    (`Callable[..., X]` return annotations are indexed, snapshot format 3);
+  - otherwise, attribute uses on them are reported as unresolved.
+
+  Found by the real click 8.0 → 8.1 benchmark case.
+- The release index resolved `pkg.name` to the submodule `pkg/name.py` even
+  when `pkg/__init__.py` binds `name` to something else, as `from pkg.name
+  import name` does. Python gives the bound object, and now SAMANTA does
+  too.
+- `t.Optional[X]` (an aliased `typing` module) was not unwrapped in return
+  annotations.
+- Agent BREAK reuse was keyed on the installed usage only:
+  - it could reuse a result after an edit that changes BREAK's mapping
+    against the baseline release (a dependency that is not installed), or
+    after the release index format changed;
+  - it is now keyed on the whole input fingerprint (sources, dependency
+    files, tapes, including tapes passed directly), the SAMANTA version and
+    the snapshot format.
+- `agent inspect` passed its SURFACE report to BREAK without re-mapping it
+  against the baseline release, so the agent could miss findings that
+  `samanta break` reports for dependencies that are not installed.
+- The agent state embedded the graph and coverage documents with their
+  findings, duplicating every graph and coverage finding and its evidence.
+  They now carry `finding_ids`.
+- Agent queries:
+  - an unknown `--engine` or `--code` returned an empty list instead of an
+    error;
+  - a cursor past the end returned an empty page;
+  - a cursor from an earlier state or other filters silently shifted the
+    page.
+- Only `agent summary` reported staleness; every query answer now carries
+  `stale`.
+- Large environments: every analysis cleared the import-name cache and
+  rebuilt it through `importlib.metadata.packages_distributions()`, which
+  stats every installed file. The graph also parsed the METADATA of every
+  installed distribution several times. The fixes:
+  - the index is now cached per environment state and built from
+    `top_level.txt` / RECORD;
+  - the graph looks up only reachable distributions, by name, and parses
+    each METADATA once.
+
+  With 415 installed distributions, `agent inspect` went from 5.8 s to
+  0.28 s ([docs/benchmarks.md](docs/benchmarks.md#performance)).
+- SURFACE counted a tape given twice twice. It now merges it once with a
+  note, and notes tapes that hit their `max_calls` limit (counts are lower
+  bounds).
+- The graph's text output did not distinguish `inferred` edges from
+  declared ones. They are now labelled, and `--why` marks inferred hops.
+- SURFACE and FLOOR were silent when `pyproject.toml` could not be parsed
+  (for example a UTF-8 BOM). It is now reported in `notes`.
+- `examples/basic_recording/README.md` said method calls are skipped on
+  replay. They match: the receiver is rebuilt.
+
+### Changed
+- Version `2.0.0`. During the release candidate it was `2.0.0rc1`, with the
+  classifier "4 - Beta"; 2.0.0 declares "5 - Production/Stable", as 1.0.0 did.
+- `samanta.evidence.Finding` has a `data` field (engine-specific details,
+  not part of the id).
+- `samanta.storage.metadata.import_name_index` is no longer an
+  `lru_cache`; use `clear_caches()`.
+
+### Not implemented
+- `poetry.lock` / `Pipfile.lock` in the graph.
+- An MCP HTTP transport, resources and prompts.
+- Running a project's test suite against a candidate version (ADVISOR's
+  `tested` level).
+
 ## 1.0.0 (2026-12-22)
 
 First stable release, and the first release published to PyPI. It contains
