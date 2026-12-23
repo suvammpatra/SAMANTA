@@ -401,6 +401,69 @@ def test_mcp_survives_oversized_and_deeply_nested_messages(inspected, monkeypatc
     assert json.loads(out.getvalue())["error"]["code"] == -32700
 
 
+def _serve_lines(project, text):
+    import io
+
+    from samanta.agent import mcp
+
+    out = io.StringIO()
+    mcp.McpServer(project).serve(io.StringIO(text), out)
+    return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def test_mcp_nesting_limit_is_explicit(inspected):
+    # Deep nesting is a parse error at a fixed depth, whatever the decoder could handle.
+    from samanta.agent.mcp import MAX_NESTING_DEPTH
+
+    def ping(ident, depth):  # the message object (1) + params (1) + nested arrays: `depth` levels in total
+        arrays = depth - 2
+        return f'{{"jsonrpc":"2.0","id":{ident},"method":"ping","params":{{"a":{"[" * arrays + "]" * arrays}}}}}'
+
+    lines = [ping(1, MAX_NESTING_DEPTH), ping(2, MAX_NESTING_DEPTH + 1), "[" * 65 + "]" * 65, "[]",
+             '[{"jsonrpc":"2.0","id":5,"method":"ping"}]', "[[", '{"jsonrpc":"2.0","id":7}', ping(8, 3)]
+    replies = _serve_lines(inspected["project"], "\n".join(lines) + "\n")
+    assert replies[0] == {"jsonrpc": "2.0", "id": 1, "result": {}}           # at the limit: handled
+    assert replies[1]["id"] is None and replies[1]["error"]["code"] == -32700  # one level more: parse error
+    assert "nested more than 64 levels" in replies[1]["error"]["message"]
+    assert replies[2]["error"]["code"] == -32700                             # a deep array is not a batch
+    assert [r["error"]["code"] for r in replies[3:5]] == [-32600, -32600]    # batches stay invalid requests
+    assert replies[5]["error"]["code"] == -32700                             # malformed JSON
+    assert replies[6]["id"] == 7 and replies[6]["error"]["code"] == -32600    # valid JSON, not a request
+    assert replies[7] == {"jsonrpc": "2.0", "id": 8, "result": {}}           # the session continued
+
+
+def test_mcp_deep_message_is_a_parse_error_when_the_decoder_succeeds(inspected):
+    # Regression (CI, Python 3.14 on Ubuntu and macOS): from 3.14 the JSON decoder is limited by the C
+    # stack, not the recursion limit, so with a large enough stack a 100,000-level array decoded and
+    # was answered as a batch (-32600). A thread with a large stack reproduces that on any platform.
+    import threading
+
+    text = "[" * 100_000 + "]" * 100_000 + "\n" + '{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
+    result = {}
+    previous = threading.stack_size(64 * 1024 * 1024)
+    try:
+        worker = threading.Thread(target=lambda: result.update(replies=_serve_lines(inspected["project"], text)))
+        worker.start()
+        worker.join()
+    finally:
+        threading.stack_size(previous)
+    replies = result["replies"]
+    assert replies[0]["id"] is None and replies[0]["error"]["code"] == -32700
+    assert replies[1] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def test_nesting_check_is_iterative():
+    from samanta.agent.mcp import _nesting_exceeds
+
+    deep: list = []
+    for _ in range(200_000):  # built without recursion; deeper than any recursion limit
+        deep = [deep]
+    assert _nesting_exceeds(deep, 64)
+    flat = {"a": [1, {"b": [2, 3]}], "c": "[[[[[[[[[[[["}
+    assert not _nesting_exceeds(flat, 4) and _nesting_exceeds(flat, 3)
+    assert not _nesting_exceeds("x", 0) and not _nesting_exceeds([], 1) and _nesting_exceeds([[]], 1)
+
+
 def test_mcp_inspect_tool_only_when_allowed(inspected):
     from samanta.agent.mcp import McpServer
 

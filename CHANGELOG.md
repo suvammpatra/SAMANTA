@@ -141,7 +141,7 @@ version 1.
 - **MCP server** (`samanta mcp`): the agent queries as MCP tools over stdio
   (JSON-RPC 2.0, standard library only). It is read-only (`samanta_inspect`
   only with `--allow-inspect`) and caps response size. Request lines are
-  limited to 1 MiB. [docs/mcp.md](docs/mcp.md)
+  limited to 1 MiB and to 64 levels of nesting. [docs/mcp.md](docs/mcp.md)
 - JSON Schemas for every new document kind; every 2.0 document is
   validated in the tests.
 - Release listings record upload times. Release snapshots record
@@ -156,6 +156,13 @@ version 1.
   agent queries and MCP from the installed wheel.
 
 ### Fixed
+- MCP: a message nested deeper than the JSON decoder could handle was a
+  parse error (`-32700`) only because the decoder failed. From Python 3.14
+  the decoder is limited by the C stack instead of the recursion limit, so
+  on Linux and macOS a 100,000-level array decoded and was answered as an
+  unsupported batch (`-32600`): the CI failure on Ubuntu and macOS with
+  Python 3.14. Nesting deeper than 64 levels is now a parse error on every
+  Python version and platform, checked without recursion.
 - Bounded reads (`read(limit + 1)`) allocated their whole limit up front:
   200 MB for every release download (FLOOR, BREAK), 50 MB per release
   listing and 5 MB per source file in an sdist, whatever the real size.

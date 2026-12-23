@@ -79,9 +79,9 @@ Secret redaction in tapes is heuristic: review tapes before sharing them.
   Files are replaced atomically through an exclusively created temporary
   file, and backups allow `--restore`.
 * **The MCP server is read-only.** Analysis runs only with
-  `--allow-inspect`. Requests are line-limited (1 MiB), and responses are
-  capped (`--max-bytes`). A malformed or deeply nested message is an error
-  answer and never ends the session.
+  `--allow-inspect`. Requests are limited to 1 MiB per line and 64 levels
+  of nesting, and responses are capped (`--max-bytes`). A malformed or
+  deeply nested message is an error answer and never ends the session.
 * No 2.0 engine imports or executes analysed code, release archives or
   advisory content. REGRESSION's `--replay` replays a tape, with the replay
   caveats above.

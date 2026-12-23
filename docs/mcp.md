@@ -87,7 +87,7 @@ Protocol errors are JSON-RPC errors:
 
 | code | when |
 | --- | --- |
-| `-32700` | the line is not valid JSON, or is nested too deeply to decode (`id` is `null`) |
+| `-32700` | the line is not valid JSON, or nests arrays and objects more than 64 levels deep (`id` is `null`) |
 | `-32600` | not a JSON-RPC 2.0 request (no `"jsonrpc": "2.0"` or no string `method`), a batch (a JSON array), or a line longer than 1048576 characters |
 | `-32601` | unknown method, e.g. `resources/list` |
 | `-32602` | `params` or `arguments` present and not an object (`[]` included; `null` or missing counts as `{}`), or an unknown tool name (including `samanta_inspect` without `--allow-inspect`) |
@@ -98,7 +98,9 @@ Lines are read at most 1 MiB + 1 characters at a time. A line longer than
 characters`, `id` `null`). The rest of that line is read and discarded
 without being kept in memory, and the session continues. A malformed or
 deeply nested message is answered with an error and does not end the
-session either.
+session either. The nesting limit (64 levels) is checked by SAMANTA, not
+left to the JSON decoder, whose own limit depends on the Python version,
+platform and stack size.
 
 ## Tools
 

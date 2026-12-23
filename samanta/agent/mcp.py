@@ -30,6 +30,11 @@ from samanta.agent.state import AgentError, load_state, staleness
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_MAX_BYTES = 64 * 1024
 MAX_REQUEST_BYTES = 1024 * 1024
+# Arrays and objects nested deeper than this are a parse error. MCP messages are a few levels deep.
+# The limit is explicit because the decoder's own limit varies: before 3.14 it is the recursion
+# limit; from 3.14 it is the C stack, so the same message can decode on one platform or build and
+# fail on another.
+MAX_NESTING_DEPTH = 64
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 
@@ -232,7 +237,9 @@ class McpServer:
                 except (ValueError, RecursionError) as exc:
                     response = _error(None, PARSE_ERROR, f"invalid JSON: {exc.__class__.__name__}: {exc}"[:300])
                 else:
-                    if isinstance(message, list):
+                    if _nesting_exceeds(message, MAX_NESTING_DEPTH):
+                        response = _error(None, PARSE_ERROR, f"invalid JSON: nested more than {MAX_NESTING_DEPTH} levels deep")
+                    elif isinstance(message, list):
                         response = _error(None, INVALID_REQUEST, "batches are not supported")
                     else:
                         try:
@@ -244,6 +251,26 @@ class McpServer:
             if response is not None:
                 stdout.write(json.dumps(response, separators=(",", ":"), ensure_ascii=True) + "\n")
                 stdout.flush()
+
+
+def _nesting_exceeds(value: Any, limit: int) -> bool:
+    """Whether arrays and objects in ``value`` nest more than ``limit`` levels (the outermost is level 1).
+
+    Iterative, so a value that the decoder managed to build however deep cannot exhaust the stack here.
+    """
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, dict):
+            children: Any = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if depth > limit:
+            return True
+        pending.extend((child, depth + 1) for child in children)
+    return False
 
 
 def _check_arguments(arguments: dict[str, Any], schema: dict[str, Any]) -> str | None:
