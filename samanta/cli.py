@@ -31,8 +31,11 @@ class CliError(Exception):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="samanta",
-        description="SAMANTA - record, replay and compare how your code uses third-party libraries; "
-        "map the APIs it uses (surface), check its minimum versions (floor) and what an upgrade breaks (break).",
+        description="SAMANTA - dependency intelligence for Python projects and AI coding agents. "
+        "Record, replay and compare how your code uses its dependencies to check behavioural compatibility; "
+        "map the APIs it uses, its minimum versions and what an upgrade breaks; analyse the dependency graph, "
+        "coverage and known vulnerabilities; score upgrade risk, recommend versions and plan reviewable fixes; "
+        "and give coding agents compact, evidence-backed answers (agent, mcp).",
     )
     parser.add_argument("--version", action="version", version=f"samanta {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
